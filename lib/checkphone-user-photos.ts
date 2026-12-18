@@ -67,6 +67,29 @@ export function savePhotoPaperStyle(characterId: string, polaroid: boolean): voi
   }
 }
 
+/** 拍立得纸色默认值：经典奶白（与 CSS 里 .cp-polaroid 背景一致）。 */
+export const DEFAULT_PAPER_COLOR = "#fffefd";
+
+/** 拍立得纸色偏好：#RRGGBB，按角色隔离，默认奶白。非法值回退默认，避免污染 CSS。 */
+export function loadPhotoPaperColor(characterId: string): string {
+  if (typeof window === "undefined" || !characterId) return DEFAULT_PAPER_COLOR;
+  try {
+    const raw = kvGet(`${PREFIX}paper_color_${characterId}`);
+    return raw && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : DEFAULT_PAPER_COLOR;
+  } catch {
+    return DEFAULT_PAPER_COLOR;
+  }
+}
+
+export function savePhotoPaperColor(characterId: string, color: string): void {
+  if (typeof window === "undefined" || !characterId || !/^#[0-9a-fA-F]{6}$/.test(color)) return;
+  try {
+    kvSet(`${PREFIX}paper_color_${characterId}`, color);
+  } catch {
+    /* best-effort */
+  }
+}
+
 export function loadCheckPhoneUserPhotos(characterId: string): CheckPhoneUserPhoto[] {
   if (typeof window === "undefined" || !characterId) return [];
   try {

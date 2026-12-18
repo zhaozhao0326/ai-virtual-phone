@@ -6,7 +6,7 @@
 // 头部追加一条记录。设置页「系统更新」与小卷「查询系统更新」工具共用这份数据，
 // 这样你无论从哪都能确认「我的小手机是不是更新了、更新了什么」。
 
-export const APP_VERSION = "1.7.173";
+export const APP_VERSION = "1.7.174";
 
 export interface ChangelogEntry {
   version: string;       // 例如 "1.0.0"
@@ -16,6 +16,16 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.7.174",
+    date: "2026-12-19",
+    title: "拍立得相纸可以自己选颜色了 · 预设色块 + 彩虹轨道自由调",
+    highlights: [
+      "拍立得模式下，照片详情页右上多了「换纸色」按钮：打开后是一排预设色块（经典白 / 米黄 / 樱粉 / 雾蓝 / 薄荷 / 丁香）加一条可拖动的彩虹轨道，想用什么颜色都行。",
+      "彩虹轨道拖动时即时预览，颜色固定在高亮度低饱和的纸张质感区间，手写留言始终看得清，不会调出深色把字吞掉。",
+      "选好的纸色按角色分别记住，下次打开还是你上次调的那张纸。纯展示层改动，不影响已存照片、不调用大模型、零额外 token。",
+    ],
+  },
   {
     version: "1.7.173",
     date: "2026-12-18",

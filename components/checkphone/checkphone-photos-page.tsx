@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { ChevronLeft, Images, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, Images, Palette, RefreshCw, Trash2 } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import { ConfirmDialog } from "@/components/ui";
@@ -17,10 +17,13 @@ import { generateCheckPhonePhotos } from "@/lib/checkphone-engine";
 import { clearPhoneSnapshot, loadPhoneSnapshot, savePhoneSnapshot } from "@/lib/checkphone-storage";
 import { getChatImageFromIndexedDB } from "@/lib/chat-asset-storage";
 import {
+  DEFAULT_PAPER_COLOR,
   USER_CLASSIC_FRAMES_ALBUM_ID,
   USER_TEXT_PHOTO_ALBUM_ID,
   loadCheckPhoneUserPhotos,
+  loadPhotoPaperColor,
   loadPhotoPaperStyle,
+  savePhotoPaperColor,
   savePhotoPaperStyle,
   resolveUserAlbumTitle,
   type CheckPhoneUserPhoto,
@@ -33,6 +36,44 @@ type CheckPhonePhotosPageProps = {
 
 function getToneClass(tone: CheckPhonePhotoItem["tone"]): string {
   return `cp-photo-thumb--${tone}`;
+}
+
+// v1.7.174：拍立得纸色预设 + 自由色相。预设偏浅色纸张，手写留言始终可读。
+type PaperPreset = { color: string; label: string };
+const PAPER_PRESETS: PaperPreset[] = [
+  { color: "#fffefd", label: "经典白" },
+  { color: "#f6efdc", label: "米黄" },
+  { color: "#f9e4e7", label: "樱粉" },
+  { color: "#e4eef7", label: "雾蓝" },
+  { color: "#e6f0e2", label: "薄荷" },
+  { color: "#efe6f6", label: "丁香" },
+];
+
+/** HSL 色相轨道 → 浅色纸张 hex（固定低饱和+高亮度，保证手写体可读）。 */
+function hueToPaperColor(hue: number): string {
+  const s = 0.55;
+  const l = 0.92;
+  const a = s * Math.min(l, 1 - l);
+  const k = (n: number) => (n + hue / 30) % 12;
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  const toHex = (x: number) => Math.round(x * 255).toString(16).padStart(2, "0");
+  return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+}
+
+/** 把当前 hex 反推成色相，用于让轨道滑块停在选中色附近（灰度色回退 0）。 */
+function colorToHue(hex: string): number {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d < 0.02) return 0;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return Math.round(((h * 60) + 360) % 360);
 }
 
 function PhotoPreviewIcon({ icon, large = false }: { icon: string; large?: boolean }) {
@@ -69,6 +110,9 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
   const [downloading, setDownloading] = useState(false);
   // 相纸样式：true=拍立得（下方白边手写留言），false=原照片（翻背面看留言）。按角色记住，默认原照片。
   const [polaroidStyle, setPolaroidStyle] = useState(false);
+  // 拍立得纸色：预设色块 / 彩虹轨道自由选，按角色记住。
+  const [paperColor, setPaperColor] = useState<string>(DEFAULT_PAPER_COLOR);
+  const [paperPickerOpen, setPaperPickerOpen] = useState(false);
   const [homeSection, setHomeSection] = useState<"featured" | "albums" | "recent">("featured");
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useCheckPhoneRefresh(character.id, "photos", setSnapshot);
@@ -94,6 +138,7 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
       setSnapshot(cached);
       setUserPhotos(ups);
       setPolaroidStyle(loadPhotoPaperStyle(character.id));
+      setPaperColor(loadPhotoPaperColor(character.id));
       setLoaded(true);
     })();
     return () => {
@@ -233,11 +278,17 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
 
   const togglePaperStyle = () => {
     setPhotoFlipped(false);
+    setPaperPickerOpen(false);
     setPolaroidStyle((prev) => {
       const next = !prev;
       savePhotoPaperStyle(character.id, next);
       return next;
     });
+  };
+
+  const applyPaperColor = (color: string) => {
+    setPaperColor(color);
+    savePhotoPaperColor(character.id, color);
   };
 
   const handleDownloadPhoto = async () => {
@@ -295,6 +346,17 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
               >
                 <Images size={16} strokeWidth={2.2} />
               </button>
+              {polaroidStyle && selectedPhoto && (
+                <button
+                  type="button"
+                  className={`cp-unified-btn cp-paper-color-btn ${paperPickerOpen ? "is-open" : ""}`}
+                  onClick={() => setPaperPickerOpen((v) => !v)}
+                  title="更换相纸颜色"
+                  aria-label="更换相纸颜色"
+                >
+                  <Palette size={16} strokeWidth={2.2} />
+                </button>
+              )}
               <button type="button" className="cp-unified-btn" onClick={handleRefresh} disabled={loading} aria-label="Refresh">
                 <RefreshCw size={16} strokeWidth={2.5} className={loading ? "cp-spin" : ""} />
               </button>
@@ -484,16 +546,46 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
 
         {(payload || userPhotos.length > 0) && selectedPhoto && (
           <div className="cp-photos-scroll">
+            {polaroidStyle && paperPickerOpen && (
+              <div className="cp-paper-picker">
+                <div className="cp-paper-picker-title">相纸颜色</div>
+                <div className="cp-paper-swatches">
+                  {PAPER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.color}
+                      type="button"
+                      className={`cp-paper-swatch ${paperColor.toLowerCase() === preset.color.toLowerCase() ? "is-active" : ""}`}
+                      style={{ backgroundColor: preset.color }}
+                      onClick={() => applyPaperColor(preset.color)}
+                      title={preset.label}
+                      aria-label={`相纸颜色：${preset.label}`}
+                    />
+                  ))}
+                </div>
+                <div className="cp-paper-hue-row">
+                  <span className="cp-paper-hue-label">自由调色</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    value={colorToHue(paperColor)}
+                    onChange={(e) => applyPaperColor(hueToPaperColor(Number(e.target.value)))}
+                    className="cp-paper-hue-track"
+                    aria-label="拖动调整相纸颜色"
+                  />
+                </div>
+              </div>
+            )}
             <article className="cp-photo-detail">
               {polaroidStyle ? (
                 /* 拍立得：照片在下、手写留言在下方宽白边，整张带轻微倾斜与阴影 */
-                <div className="cp-polaroid">
+                <div className="cp-polaroid" style={{ backgroundColor: paperColor }}>
                   <div className="cp-polaroid-photo">
                     {selectedPhoto.imageAssetId
                       ? <RealPhoto assetId={selectedPhoto.imageAssetId} large />
                       : <PhotoPreviewIcon icon={selectedPhoto.previewIcon} large />}
                   </div>
-                  <div className="cp-polaroid-caption">
+                  <div className="cp-polaroid-caption" style={{ background: `linear-gradient(180deg, ${paperColor} 0%, ${paperColor} 100%)` }}>
                     {selectedPhoto.backNote
                       ? <p className="cp-polaroid-handwriting">{selectedPhoto.backNote}</p>
                       : <p className="cp-polaroid-handwriting is-empty">{selectedPhoto.shotAtLabel}</p>}
