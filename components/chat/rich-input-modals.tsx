@@ -237,6 +237,13 @@ export interface TextPhotoParticipant {
     id: string;                    // "user" 表示当前用户；其他为角色 id
     name: string;
     hasReference: boolean;         // UI 提示：是否有锁脸参考图
+    /**
+     * v1.7.168：锁脸到底用哪张图——让用户在生图前就能看清，避免「以为锁了参考图、其实锁的是头像」。
+     * - "reference"：配置里的锁脸参考图（设置 → 生图 / 身份里的 faceLockUrl）
+     * - "avatar"：没配参考图，退回头像
+     * - "none"：两者都没有，只能靠文字描述
+     */
+    refSource?: "reference" | "avatar" | "none";
     appearance?: string | null;
     gender?: string | null;
 }
@@ -497,7 +504,15 @@ export function TextPhotoModal({ participants, defaultSelected, onGenerate, onSe
                             >
                                 <div className="flex flex-col">
                                     <span className="ts-13 text-[var(--c-text)]">{p.name}</span>
-                                    {p.hasReference && (
+                                    {/* v1.7.168：明确标出锁脸用的是哪张图（参考图 / 头像），
+                                        否则「参考图读不出来、静默退回头像」时用户完全看不出原因。 */}
+                                    {p.refSource === "reference" && (
+                                        <span className="ts-11 text-[var(--c-icon)]">锁脸参考图 · 按参考图锁</span>
+                                    )}
+                                    {p.refSource === "avatar" && (
+                                        <span className="ts-11 text-[var(--c-icon)]">无参考图 · 用头像锁脸</span>
+                                    )}
+                                    {!p.refSource && p.hasReference && (
                                         <span className="ts-11 text-[var(--c-icon)]">有参考图，将锁定脸</span>
                                     )}
                                 </div>

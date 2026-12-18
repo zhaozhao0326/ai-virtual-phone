@@ -27,6 +27,23 @@ const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
+  headers: async () => {
+    return [
+      {
+        // v1.7.169-b：HTML 文档绝不允许长缓存。此前静态预渲染页默认
+        // `s-maxage=31536000`，国内通道网关把 1.7.166 的首页按一年缓存住，
+        // 之后每次重发 sw.js 虽然换新了，用户拿到的 HTML/JS 却一直是旧构建，
+        // 表现为「版本号刷不出来、更新无效」。
+        source: "/((?!api/|_next/static/).*)",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=0, must-revalidate",
+          },
+        ],
+      },
+    ];
+  },
   typescript: {
     // 项目有若干历史 TS 错误（chat-message-list 缺模块、weixin 路由 socket 字段、
     // world-builder SceneViewport prop 不匹配 等），不影响 dev 但 production build 会卡。

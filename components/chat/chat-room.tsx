@@ -21,6 +21,7 @@ import { generateDirectorReply } from "@/lib/director-engine";
 import { formatOfflineTurnXml as formatOfflineTurnXmlShared, buildOfflinePromptHistory as buildOfflinePromptHistoryShared } from "@/lib/offline-prompt-builder";
 import { getStatusRegionConfig, isCustomStatusRegionActive, resolveOfflineRenderHtml, STATUS_REGION_UPDATED_EVENT } from "@/lib/chat-status-region";
 import { CustomStatusFrame } from "@/components/chat/custom-status-frame";
+import { ChatLoveLetterNotice } from "@/components/chat/love-letter-notice";
 import { OfflineSpeechControls } from "@/components/chat/offline-speech-button";
 import { sendBrowserNotification } from "@/lib/browser-notification";
 import { dispatchChatMessageNotice } from "@/lib/chat-notification-events";
@@ -653,6 +654,13 @@ function shouldShowTimestamp(currentMsg: string, prevMsg: string | null): boolea
 type ChatRoomProps = {
     session: ChatSession;
     onBack: () => void;
+    /**
+     * 这个聊天室此刻是否真的显示在屏幕上。
+     * phone-chat-app 会保活多个会话（隐藏 = display:none），只有当前会话传 true；
+     * 情侣空间「写了情书」这类一次性提示必须靠它判定，否则隐藏会话会把提示吞掉。
+     * 默认 true，兼容其它调用方与旧用法。
+     */
+    active?: boolean;
 };
 
 type OfflineActionTarget = {
@@ -1602,14 +1610,22 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
  *  这不是网络/额度/token 问题，而是画面描述被判为不宜生成——处理方式是「把镜头拉远」而不是重试原样。 */
 function isModerationBlocked(error: unknown): boolean {
     const m = (error instanceof Error ? error.message : String(error)).toLowerCase();
+    // v1.7.169：补齐 OpenAI 兼容接口的标准拦截返回 —— content_policy_violation / moderation_blocked
+    // 是官方与多数中转的实际错误码，以前不在名单里，导致「被拦→自动换远景重试」永远不触发，
+    // 线下定格（提示词含整段剧情，远比线上手填短句容易触发审核）直接报错收场。
     return m.includes("moderation")
+        || m.includes("moderation_blocked")
+        || m.includes("content_policy_violation")
+        || m.includes("content policy")
+        || m.includes("content_filter")
+        || m.includes("policy violation")
         || m.includes("safety system")
         || m.includes("safety_violation")
         || m.includes("safety_violations")
         || m.includes("rejected by the safety");
 }
 
-export function ChatRoom({ session, onBack }: ChatRoomProps) {
+export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
     const [liveCSS, setLiveCSS] = useState(session.customCSS || "");
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [transientMessages, setTransientMessages] = useState<ChatMessage[]>([]);
@@ -1622,6 +1638,15 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         return () => clearInterval(timer);
     }, [session.id, session.isGroup, session.contactId]);
     const [stickerReady, setStickerReady] = useState(false);
+    // 最新一条角色回复的原始文本（含 WRITE_LETTER 这类隐藏标记）。
+    // 情侣空间「TA 写了情书」提示只判断这一条，不必每轮去扫整份聊天记录。
+    const latestAssistantContent = useMemo(() => {
+        for (let i = messages.length - 1; i >= 0; i--) {
+            const m = messages[i];
+            if (m.role === "assistant" && typeof m.content === "string" && m.content) return m.content;
+        }
+        return "";
+    }, [messages]);
     const [character, setCharacter] = useState<Character | null>(() => {
         const chars = loadCharacters();
         return chars.find(c => c.id === session.contactId) || null;
@@ -3446,6 +3471,11 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         setChatToast(text);
     };
 
+    // v1.7.168：生图回调（useCallback 依赖为空）里也要能弹提示，
+    // 又不想因为 showChatToast 每次渲染重建把下游 useCallback 全冲掉，这里用 ref 取最新实现。
+    const showChatToastRef = useRef<(text: string, duration?: number) => void>(() => {});
+    showChatToastRef.current = showChatToast;
+
     const clearStuckGeneration = () => {
         const cancelledRun = cancelGenerationRun(session.id);
         cancelBackgroundGeneration(session.id);
@@ -4229,10 +4259,13 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         const list: TextPhotoParticipant[] = [];
         const u = resolveUserIdentity();
         if (u) {
+            const userFaceLock = u.faceLockUrl?.trim();
             list.push({
                 id: "user",
                 name: u.name?.trim() || "你",
-                hasReference: !!u.faceLockUrl?.trim(),
+                hasReference: !!userFaceLock,
+                // v1.7.168：显式标注锁脸来源，用户能当场看出「你」是用锁脸图还是头像
+                refSource: userFaceLock ? "reference" : (u.avatarUrl?.trim() ? "avatar" : "none"),
                 appearance: u.appearance?.trim() || null,
                 gender: u.gender || null,
             });
@@ -4243,12 +4276,15 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
             const c = chars.find((x) => x.id === cid);
             if (!c) return;
             const ref = charRefs[cid];
+            // v1.7.168：设置里「关闭此参考图」真的生效（enabled === false 视为没配参考图）
+            const hasRef = Boolean(ref?.assetId) && ref?.enabled !== false;
             list.push({
                 id: c.id,
                 name: c.name,
                 // v1.7.147：hasReference 同时计入头像兜底——生图锁脸实际会用 ref?.assetId || c.avatar，
                 // 否则弹窗显示「无参考图」、实际却能靠头像锁，状态不一致、还误导用户以为锁不上。
-                hasReference: !!(ref?.assetId || c.avatar?.trim()),
+                hasReference: !!(hasRef || c.avatar?.trim()),
+                refSource: hasRef ? "reference" : (c.avatar?.trim() ? "avatar" : "none"),
                 appearance: c.appearance?.trim() || null,
                 gender: null,
             });
@@ -4320,7 +4356,11 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         // v1.7.109：锁脸参考图统一 1024 上限（NAI 另有 pad 到官方尺寸；OpenAI 1024 脸细节够、又不撑爆 Vercel 4.5MB 请求体）
         const refMaxSize = 1024;
 
-        const specList: { id: string; name: string; anchor?: string; faceLockSource?: string | null; avatarFallback?: string | null; hasReference?: boolean }[] = [];
+        // v1.7.168：expectsReference = 「设置里配了锁脸参考图」，只有它为真时「参考图读不出来」才值得报警
+        // v1.7.171：faceCrop 必须随参与者一起传下去。此前文字生图链路完全没读角色/用户的
+        // 脸部选区，只有 user 在取图时单独读了一次 → 角色参考图是整张带衣服的图直接送进去，
+        // 设了「精准裁脸」也白设，edits 自然把参考图的衣服一起画进来（桥接断了）。
+        const specList: { id: string; name: string; anchor?: string; faceLockSource?: string | null; avatarFallback?: string | null; faceCrop?: { x: number; y: number; size: number }; hasReference?: boolean; expectsReference?: boolean }[] = [];
         for (const id of selectedIds) {
             if (id === "user") {
                 const bits: string[] = [];
@@ -4335,9 +4375,12 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
                     anchor: bits.length ? bits.join("，") : undefined,
                     faceLockSource: faceLock,
                     avatarFallback: null,
+                    faceCrop: u?.faceCrop,
                     // v1.7.31：明确标注「谁有参考图」，服务端按此序列紧凑分配 {charN} 锚点，
                     // 避免中间缺图的人挤占索引导致后面的脸全部错位（参考图张冠李戴）
                     hasReference: Boolean(faceLock),
+                    // 用户侧的 faceLock 本身就是「锁脸图 or 头像」二选一，没有「配了却读不出」的语义
+                    expectsReference: false,
                 });
             } else {
                 const c = chars.find((x) => x.id === id);
@@ -4356,7 +4399,10 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
                 // 与角色发图链路一致，保证「没配参考图的角色」在文字图片里也能锁上脸。
                 // v1.7.149：拆成 faceLockSource（优先 ref.assetId）+ avatarFallback（头像 URL），
                 // 取图时先试参考图、失败再回退头像——避免「assetId 失效但头像可用」时被直接判死。
-                const faceLockSource = ref?.assetId || null;
+                // v1.7.168：设置里「关闭此参考图」要真的生效（enabled === false 视为没配参考图），
+                // 之前这里无视该开关，用户关了参考图、生图却仍在用，属于设置不生效。
+                const refEnabled = Boolean(ref?.assetId) && ref?.enabled !== false;
+                const faceLockSource = refEnabled ? (ref?.assetId || null) : null;
                 const avatarFallback = c.avatar?.trim() || null;
                 specList.push({
                     id,
@@ -4364,7 +4410,11 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
                     anchor: roleBits.length ? roleBits.join("，") : undefined,
                     faceLockSource,
                     avatarFallback,
+                    // v1.7.171：角色的脸部选区随参与者传递，取图时按它裁出纯脸区，
+                    // 不再把整张带衣服的参考图直接送进 edits。
+                    faceCrop: ref?.faceCrop,
                     hasReference: Boolean(faceLockSource || avatarFallback),
+                    expectsReference: refEnabled,
                 });
             }
         }
@@ -4380,17 +4430,26 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         // v1.7.110：记录「真的取到图」的人。取图失败（assetId 失效/IndexedDB 被清）时
         // hasReference 仍为 true，会导致文字外观被一起丢掉 → 画面里出现无名无貌的路人。
         const gotRefIds = new Set<string>();
+        // v1.7.168：配了锁脸参考图、却读不出来只能用头像的人。
+        // 旧实现是静默替换——用户只会看到「怎么锁的是头像」，完全查不到原因，这里把它变成可见提示。
+        const degradedRefNames: string[] = [];
         for (const s of specList) {
             if (!s.faceLockSource && !s.avatarFallback) continue;
             // v1.7.149：先试参考图，失败（assetId 失效 / IndexedDB 被清）再回退头像；
             // 两种来源都走 resolveFaceLockDataUrl，统一处理 data: / http(s) / key 三种形态。
             let raw: string | null = await resolveFaceLockDataUrl(s.faceLockSource);
-            if (!raw && s.avatarFallback) raw = await resolveFaceLockDataUrl(s.avatarFallback);
+            let usedAvatarFallback = false;
+            if (!raw && s.avatarFallback) {
+                raw = await resolveFaceLockDataUrl(s.avatarFallback);
+                usedAvatarFallback = Boolean(raw);
+            }
             if (!raw) continue;
-            // 用户锁脸对称裁脸：与角色参考图裁脸一致，仅裁出脸部区域作为参考，减少张冠李戴。
-            // 仅对「你」(user) 应用，且只有当用户在身份设置里设过 faceCrop 时才裁。
-            const cropped = (s.id === "user" && u?.faceCrop)
-                ? await normalizeReferenceImageForEdit(raw, u.faceCrop)
+            if (usedAvatarFallback && s.expectsReference) degradedRefNames.push(s.name);
+            // v1.7.171：脸部选区裁切对所有设过 faceCrop 的人统一生效（此前只有 user）。
+            // 裁出纯脸区作为参考，参考图里的衣服/背景根本不进入 edits，从源头杜绝「把参考图衣服画进来」。
+            // 没设选区的人保持原图行为不变（不擅自改变存量用户的出图效果）。
+            const cropped = s.faceCrop
+                ? await normalizeReferenceImageForEdit(raw, s.faceCrop)
                 : raw;
             const compressed = await compressImageDataUrlForChat(cropped, refMaxSize);
             if (compressed) {
@@ -4465,6 +4524,15 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
         };
         try {
             const generated = await generateImageFromConfiguredApi(requestBody);
+            // v1.7.168：参考图没读出来、只能用头像锁脸时，出图后明确告知——
+            // 否则用户只会觉得「明明传了参考图，怎么锁的是头像」，且没有任何线索可查。
+            if (generated?.dataUrl && degradedRefNames.length) {
+                const who = degradedRefNames.slice(0, 2).join("、");
+                showChatToastRef.current(
+                    `${who} 的锁脸参考图没读出来，本次是用头像锁的脸 · 到「设置 → 生图」重新上传一次`,
+                    5000,
+                );
+            }
             return generated?.dataUrl ?? null;
         } catch (error) {
             // v1.5.8：兜底包装生图错误，UI 至少显示"文字生图失败：xxx"而不是裸 fetch failed
@@ -4674,15 +4742,30 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
             // 这是「让画面更克制」，不是绕审核；多数亲密/贴身构图在远景下就能正常出图。
             let dataUrl: string | null = null;
             let autoRestrained = false;
+            let neutralFallback = false;
             try {
                 dataUrl = await handleTextPhotoGenerate(shootPrompt, castIds, storyHairOverride);
             } catch (photoError) {
                 if (!isModerationBlocked(photoError)) throw photoError;
+                // 第一次被拦：镜头拉远（中远景/背影/剪影/环境空镜）再试。
+                // v1.7.169：若剧情原文本身就是触发源，远景重试同样会带剧情、同样被拦——
+                // 所以仍被拦时再补一层「完全不含剧情文本」的中性提示词（只剩人物关系 + 摄影规格 + 锁脸），
+                // 审核对这一层几乎无从下手；画面构图信息丢失，但至少出得了图、不空手而归。
                 const restrainedPrompt = `${framePrompt}；改为中远景，镜头从侧后方拍摄两人的背影或剪影，人物朝向彼此而不面对镜头，以环境、光影与留白承载情绪${OFFLINE_FRAME_SPEC_COMMON}`;
-                dataUrl = await handleTextPhotoGenerate(restrainedPrompt, castIds, storyHairOverride);
-                if (dataUrl) {
-                    autoRestrained = true;
-                    framePrompt = `${framePrompt}（已自动改为远景构图）`;
+                try {
+                    dataUrl = await handleTextPhotoGenerate(restrainedPrompt, castIds, storyHairOverride);
+                    if (dataUrl) {
+                        autoRestrained = true;
+                        framePrompt = `${framePrompt}（已自动改为远景构图）`;
+                    }
+                } catch (restrainedError) {
+                    if (!isModerationBlocked(restrainedError)) throw restrainedError;
+                    const neutralPrompt = `电影感定格一帧：侧前方过肩机位，${charName} 与 ${userName} 安静地待在同一空间里，各自专注于手边的小事，谁也没有看镜头；环境光从侧上方落下，背景有真实的生活物件与浅景深虚化${OFFLINE_FRAME_SPEC_COMMON}`;
+                    dataUrl = await handleTextPhotoGenerate(neutralPrompt, castIds, storyHairOverride);
+                    if (dataUrl) {
+                        neutralFallback = true;
+                        framePrompt = `${framePrompt}（剧情画面被安全审核拦下，已改为氛围构图）`;
+                    }
                 }
             }
             if (!dataUrl) throw new Error("生图返回为空，请重试。");
@@ -4709,6 +4792,8 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
             setFrameDraft(framePrompt);
             if (autoRestrained) {
                 showChatToast("原构图被生图安全审核拦下，已自动换成远景/氛围构图重新生成。", 3600);
+            } else if (neutralFallback) {
+                showChatToast("剧情画面被安全审核连续拦下，这次用氛围构图出了图（细节可能更含蓄）。", 4200);
             }
 
             // ④ 同步进「查手机·相册」的真实照片层（与 LLM 模拟相册解耦，刷新不会被冲掉）
@@ -4735,7 +4820,8 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
             if (isModerationBlocked(error)) {
                 showChatToast("这一帧连续被生图服务的安全审核拦下了。换一条剧情、或隔一会儿再试；也可以先把手动「含你」关掉。", 5600);
             } else {
-                showChatToast(`生成经典画面失败：${message.slice(0, 200)}`, 4000);
+                // v1.7.169：失败原因让用户来得及读完（4s 常常一闪而过，被误认为「点了没反应」）
+                showChatToast(`生成经典画面失败：${message.slice(0, 200)}`, 6500);
             }
         } finally {
             setIsCapturingFrame(false);
@@ -7967,6 +8053,18 @@ export function ChatRoom({ session, onBack }: ChatRoomProps) {
                     </button>
                 </div>
             )}
+            {/* 情侣空间·私藏短笺：角色在这条回复里写了信 → 当场提示一次。
+                未开情侣空间 / 非绑定角色 / 群聊 / 会话隐藏时组件内部直接不激活。 */}
+            {!isMultiSelectMode && !offlineMode && (
+                <ChatLoveLetterNotice
+                    active={active}
+                    characterId={session.contactId}
+                    characterName={character?.name || "对方"}
+                    isGroup={!!session.isGroup}
+                    latestAssistantContent={latestAssistantContent}
+                />
+            )}
+
             {!isMultiSelectMode && (offlineMode ? (
                 <OfflineTextInputBar
                     key={session.id}

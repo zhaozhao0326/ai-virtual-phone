@@ -746,7 +746,10 @@ async function generateImageDirect(params: {
       ? ` The final image must contain ONLY these ${refList.length} referenced people and nobody else — do not add bystanders, duplicates, or any extra individuals.`
       : ` The final image must contain ONLY this single referenced person and nobody else — do not add any additional people, bystanders, or duplicates.`;
     const appearanceNote = params.participantAppearance?.trim() ? ` ${params.participantAppearance.trim()}` : "";
-    const refInstruction = `${faceRule} Where the text describes a person's face (face shape, eyes, nose, contours), the reference image WINS — do not redesign the face or identity. Where the text specifies a hairstyle or hair colour, follow the text; otherwise keep the reference image's hair.${appearanceNote}${personConstraint} Generate ONE brand-new image that strictly follows the description below. Do NOT copy the reference's background, pose, or outfit. Description: `;
+    // v1.7.171：明确禁止把参考图里的衣服/服装带进成图。gpt-image 的 edits 模式会把参考图当成
+    // 「这个人的一部分」，衣服常被当成身份特征一起画进来；仅靠旧的 "Do NOT copy ... outfit" 压不住。
+    // 注意只禁「衣服」，参考图的光影/色调/镜头感仍允许渗入（直连链路原本就走这一口径），不动在用功能。
+    const refInstruction = `${faceRule} Where the text describes a person's face (face shape, eyes, nose, contours), the reference image WINS — do not redesign the face or identity. Where the text specifies a hairstyle or hair colour, follow the text; otherwise keep the reference image's hair.${appearanceNote}${personConstraint} Generate ONE brand-new image that strictly follows the description below. Do NOT copy the reference's background or pose. CRITICAL: never reproduce, imitate or carry over the clothes, garments or outfit worn in the reference image — ignore the reference's clothing entirely; what each person wears is decided ONLY by the text description. Description: `;
     form.set("prompt", refInstruction + prompt);
     if (settings.size && settings.size !== "auto") form.set("size", settings.size);
     if (settings.quality && settings.quality !== "auto") form.set("quality", settings.quality);
@@ -860,11 +863,19 @@ async function generateImageViaServer(params: {
   const { settings, prompt, referenceImageDataUrl, signal } = params;
   throwIfAborted(signal);
   // 防"无限卡住":函数被平台中途击杀时流可能既不关闭也不报错。
-  // 总超时 180s + 断流检测(心跳每 3s 一个字节,超过 25s 没有任何字节视为断流)。
+  // 断流检测：服务端心跳每 3s 一个字节。
+  // v1.7.170：阈值从 25s 提到 120s。25s 是「按理想链路」定的，实际在国内自部署通道上
+  // 会被判成「服务器连接中断」——但探针实测（HTTP/1.1 与 HTTP/2 都测过）心跳每 3s 都到了，
+  // 也就是说链路是通的，只是慢生图（多锁脸参考图的 edits、高画质 gpt-image 常见 60~120s）
+  // 在上行/移动网络/浏览器层被压住时，25s 太容易误杀一整张已经付过费、正在生成的图。
+  // 宁可等的久一点，也不要把「慢」当成「断」。
+  const IDLE_ABORT_MS = 120_000;
+  const TOTAL_TIMEOUT_MS = 360_000; // 与浏览器直连同档（注释见 generateImageDirect：实测 3~5 分钟）
   const controller = new AbortController();
   const onOuterAbort = () => controller.abort();
   if (signal) signal.addEventListener("abort", onOuterAbort, { once: true });
-  const totalTimer = setTimeout(() => controller.abort(), 180_000);
+  const startedAt = Date.now();
+  const totalTimer = setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS);
   try {
     // x-stream-heartbeat:服务端以心跳流响应,真正的结果附在流末尾的 @@RESULT@@ 标记后。
     // 避免托管平台对缓冲响应的 10~26s 超时把慢生图(30~120s)掐成 504。
@@ -924,23 +935,35 @@ async function generateImageViaServer(params: {
     let data: ServerImagePayload;
     if (contentType.includes("text/plain")) {
       let text = "";
+      // 收到第一个字节的时刻（= 服务端心跳真正到达），用于区分「一开始就断」和「生到一半断」。
+      let firstByteAt: number | undefined;
       if (res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let idleTimer: ReturnType<typeof setTimeout> | undefined;
         try {
           for (;;) {
-            idleTimer = setTimeout(() => controller.abort(), 25_000);
+            idleTimer = setTimeout(() => controller.abort(), IDLE_ABORT_MS);
             const { done, value } = await reader.read();
             clearTimeout(idleTimer);
             if (done) break;
+            firstByteAt ??= Date.now();
             text += decoder.decode(value, { stream: true });
           }
           text += decoder.decode();
         } catch (err) {
           clearTimeout(idleTimer);
           if (controller.signal.aborted && !signal?.aborted) {
-            throw new Error("生图请求失败（服务器连接中断,超过 25 秒没有响应）");
+            const elapsed = Math.round((Date.now() - startedAt) / 1000);
+            const idleSec = Math.round(IDLE_ABORT_MS / 1000);
+            if (!firstByteAt) {
+              throw new Error(
+                `生图请求失败（服务器连接中断：${idleSec} 秒内没有任何数据返回）。若反复出现，请到「设置 → 生图」把请求模式改成「浏览器直连」再试。`,
+              );
+            }
+            throw new Error(
+              `生图请求失败（等了 ${elapsed} 秒仍未出图，已中断；慢生图可换「浏览器直连」模式重试）`,
+            );
           }
           throw err;
         }

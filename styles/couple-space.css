@@ -767,3 +767,87 @@
 .cs-wall-upload:active { background: rgba(201,162,95,.18); }
 .cs-wall-uploading { opacity: .6; pointer-events: none; }
 .cs-wall-tip { margin-top: 8px; font-size: 10px; line-height: 1.6; color: rgba(230,232,225,.45); }
+
+/* ═══════════════════════════════════════════
+   v1.7.167 聊天内提示：TA 在小空间里给你写了情书
+   - 只在情侣空间开启 + 绑定角色 + 单聊且会话可见时出现；
+   - 贴输入框上方一条窄条，点「去看看」直接展开宣纸信笺浮层。
+   ═══════════════════════════════════════════ */
+.chat-letter-notice {
+  /* 输入栏是绝对定位（bottom:0），这里浮在它正上方：
+     --chat-bottom-reserve 由 useChatBottomReserve 实测输入栏高度写入 wrapper。 */
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--chat-bottom-reserve, 64px) + 8px);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 14px;
+  background: var(--c-page-body-bg, #fff);
+  border: 1px solid rgba(178, 120, 110, .28);
+  box-shadow: 0 8px 20px -14px rgba(40, 30, 20, .55);
+  animation: cln-rise .28s ease-out;
+}
+@keyframes cln-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.chat-letter-notice-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--c-text, #333);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.chat-letter-notice-main:active { background: rgba(178, 120, 110, .08); }
+.chat-letter-notice-stamp {
+  flex: 0 0 auto;
+  width: 22px; height: 22px;
+  display: grid; place-items: center;
+  border-radius: 7px;
+  background: rgba(178, 120, 110, .14);
+  color: #a8685f;
+  font-size: 11px;
+}
+.chat-letter-notice-stamp svg { display: block; }
+.chat-letter-notice-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-letter-notice-copy strong { font-weight: 600; }
+.chat-letter-notice-go {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #a8685f;
+  letter-spacing: .5px;
+}
+.chat-letter-notice-close {
+  flex: 0 0 auto;
+  width: 26px; height: 26px;
+  border: 0; border-radius: 50%;
+  background: transparent;
+  color: var(--c-text, #333);
+  opacity: .45;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.chat-letter-notice-close:active { opacity: .8; }

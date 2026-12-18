@@ -72,7 +72,7 @@ import {
 import { loadChatSessions, loadChatMessages } from "@/lib/chat-storage";
 import { CoupleLoveLetter } from "./couple-love-letter";
 import { CoupleRingPair } from "./couple-ring-pair";
-import { loadLoveLettersFor, applyChatLoveLetters, type LoveLetter } from "@/lib/love-letters-store";
+import { loadLoveLettersFor, applyChatLoveLetters, markLettersAnnounced, type LoveLetter } from "@/lib/love-letters-store";
 
 type CoupleSpaceProps = {
   profile: ThemeProfile;
@@ -417,6 +417,8 @@ export function CoupleSpace({
     }
     const addedByChat = applyChatSpaceItems(characterId, () => chatMessages);
     applyChatLoveLetters(characterId, () => chatMessages);
+    // 这里【不】标记「已提示」：空间只是把人设扫进库，用户并没读信。
+    // 只有真的打开信笺浮层（见 openAppById）才算读过，聊天里的提示才有存在的意义。
     setLetters(loadLoveLettersFor(characterId));
 
     setItems(loadSpaceItems(characterId));
@@ -477,8 +479,11 @@ export function CoupleSpace({
     else if (appId === "theme" || appId === "settings") onOpenTheme();
     // 情书：专属空间里不再进那个多角色聚合信箱，改为打开只属于 TA 的私藏短笺浮层
     else if (appId === "letters") {
-      setLetters(loadLoveLettersFor(characterId));
+      const mine = loadLoveLettersFor(characterId);
+      setLetters(mine);
       setLetterOpen(true);
+      // 人已经打开信笺读了 → 聊天里就不必再提示一次（「提示一次」的标记在这里落）
+      markLettersAnnounced(mine.map((l) => l.id));
     }
     else onOpenApp(appId);
   }, [onOpenChat, onOpenCharacter, onOpenTheme, onOpenApp, characterId]);

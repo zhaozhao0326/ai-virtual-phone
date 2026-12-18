@@ -91,7 +91,11 @@ export type ParticipantSpec = {
     name: string;
     anchor?: string;
     avatar?: string | null;
-    /** 用户锁脸对称裁脸选区（仅「你」有）；生图前裁出脸部区域，对齐角色参考图裁脸 */
+    /**
+     * 锁脸裁脸选区：生图前只裁出脸部区域送进参考图，避免整张带衣服/背景的头像被一起锁进成图。
+     * 「你」来自 user identity；角色来自 settings.characterReferences[cid].faceCrop。
+     * v1.7.172：此前只有「你」带 faceCrop，角色 avatar 永远是整图 → 角色头像上的衣服被锁进图里。
+     */
     faceCrop?: { x: number; y: number; size: number };
 };
 
@@ -115,6 +119,10 @@ export function buildParticipantSpecs(characterIds: string[], includeUser = true
     }
 
     // 2) 各角色
+    // v1.7.172：角色参考图也要带 faceCrop。此前只有「你」带了裁脸选区，角色 avatar 永远
+    // 以整图（含衣服/背景）送进 edits，导致用户明明框了纯脸区、角色身上的衣服还是被锁进成图。
+    // faceCrop 与 chat-room 文字生图链路同源：都读 settings.characterReferences[cid].faceCrop。
+    const charRefs = loadImageGenerationSettings().characterReferences || {};
     const chars = loadCharacters();
     for (const cid of characterIds) {
         const c = chars.find((x) => x.id === cid);
@@ -126,7 +134,12 @@ export function buildParticipantSpecs(characterIds: string[], includeUser = true
             const g = guessGenderFromPersona(c.persona || "");
             if (g) bits.push(g);
         }
-        specs.push({ name: c.name, anchor: bits.join("，") || undefined, avatar: c.avatar || null });
+        specs.push({
+            name: c.name,
+            anchor: bits.join("，") || undefined,
+            avatar: c.avatar || null,
+            faceCrop: charRefs[cid]?.faceCrop,
+        });
         parts.push(bits.length ? `${c.name}（${bits.join("，")}）` : `${c.name}`);
     }
 
@@ -481,8 +494,16 @@ export async function retryMomentGeneratedPhoto(post: MomentPost, nextDescriptio
     const momentParticipantIds = includeCharacters && post.authorId ? [post.authorId] : [];
     // includeUser=false：朋友圈是角色本人视角的帖子，不把「你」硬塞进图片（与初始生成一致）
     const { specs: momentSpecs, appearanceText: momentAppearance } = buildParticipantSpecs(momentParticipantIds, false);
+    // v1.7.172：朋友圈重新生图同样要先按 faceCrop 裁出纯脸再压缩，
+    // 否则整张带衣服/背景的头像被锁进图里（与聊天发图、文字生图链路对齐）。
     const momentRefImages = (await Promise.all(
-        momentSpecs.map((s) => (s.avatar ? resizeImageDataUrl(s.avatar, 512) : Promise.resolve(null))),
+        momentSpecs.map((s) => {
+            if (!s.avatar) return Promise.resolve(null);
+            const cropped = s.faceCrop
+                ? normalizeReferenceImageForEdit(s.avatar, s.faceCrop)
+                : Promise.resolve(s.avatar);
+            return cropped.then((c) => resizeImageDataUrl(c, 512));
+        }),
     )).filter(Boolean) as string[];
 
     try {

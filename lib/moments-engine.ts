@@ -8,6 +8,7 @@ import { loadCharacters } from "./character-storage";
 import { loadChatContacts } from "./chat-storage";
 import type { Character } from "./character-types";
 import { momentDescriptionImpliesCharacter, hasExplicitNoPerson, stripExplicitNoPerson, buildParticipantSpecs, resizeImageDataUrl } from "./generated-image-retry";
+import { normalizeReferenceImageForEdit } from "./image-generation-service";
 import { ONLINE_FRAME_QUALITY_SPEC, sanitizeHandGestures, buildMomentDirectorSystem, buildMomentDirectorUserContent, pickMomentShotVariant } from "./image-frame-spec";
 import { simpleLLMCall } from "./api-helpers";
 import {
@@ -1301,8 +1302,15 @@ export async function generateMomentPhotoUrl(
                 const { specs, appearanceText } = buildParticipantSpecs([characterId], false);
                 if (appearanceText) participantAppearance = appearanceText;
                 effectiveParticipants = specs.map((s) => ({ name: s.name, anchor: s.anchor }));
+                // v1.7.172：先按 faceCrop 裁出纯脸再压缩，避免整张带衣服/背景的头像被锁进朋友圈配图。
                 const refImages = (await Promise.all(
-                    specs.map((s) => (s.avatar ? resizeImageDataUrl(s.avatar, 512) : Promise.resolve(null))),
+                    specs.map((s) => {
+                        if (!s.avatar) return Promise.resolve(null);
+                        const cropped = s.faceCrop
+                            ? normalizeReferenceImageForEdit(s.avatar, s.faceCrop)
+                            : Promise.resolve(s.avatar);
+                        return cropped.then((c) => resizeImageDataUrl(c, 512));
+                    }),
                 )).filter(Boolean) as string[];
                 if (refImages.length) effectiveReferenceImages = refImages;
             }

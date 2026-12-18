@@ -948,9 +948,12 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
       const personConstraint = refCount > 1
         ? ` The final image must contain ONLY these ${refCount} referenced people and nobody else — do not add bystanders, duplicates, or any extra individuals.`
         : ` The final image must contain ONLY this single referenced person and nobody else — do not add any additional people, bystanders, or duplicates.`;
+      // v1.7.171：outfit 从「跟描述走」升级为「显式禁止照搬参考图衣服」。edits 模式常把参考图衣服
+      // 当成身份特征一起画进来，旧措辞压不住；只禁衣服，光影/色调 bleed 仍保留（在用功能不动）。
+      const noOutfitLeak = " The clothes, garments and outfit worn in the reference image must NEVER be reproduced, imitated or carried over — ignore the reference's clothing entirely; what each person wears comes ONLY from the text description.";
       const refNote = refCount > 1
-        ? `LOCK and faithfully reproduce each person's exact facial features and identity from the provided reference images.${orderHint} Then compose them into ONE coherent, brand-new scene that strictly follows the description below. The background, pose, and outfits must follow the description, NOT the reference images. Do NOT paste the reference images side-by-side as a collage.${bleed}${personConstraint}`
-        : `LOCK and faithfully reproduce the person's exact facial features and identity (face shape, eyes, nose, lips, contours) from the provided reference image — keep the exact same person. Follow the text description for hairstyle and hair colour when the text specifies them; otherwise keep the reference image's hair. Do NOT redesign the face or identity.${orderHint} Generate ONE brand-new image that strictly follows the description below. The background, pose, and outfits must follow the description, NOT the reference image.${bleed}${personConstraint}`;
+        ? `LOCK and faithfully reproduce each person's exact facial features and identity from the provided reference images.${orderHint} Then compose them into ONE coherent, brand-new scene that strictly follows the description below. The background and pose must follow the description, NOT the reference images.${noOutfitLeak} Do NOT paste the reference images side-by-side as a collage.${bleed}${personConstraint}`
+        : `LOCK and faithfully reproduce the person's exact facial features and identity (face shape, eyes, nose, lips, contours) from the provided reference image — keep the exact same person. Follow the text description for hairstyle and hair colour when the text specifies them; otherwise keep the reference image's hair. Do NOT redesign the face or identity.${orderHint} Generate ONE brand-new image that strictly follows the description below. The background and pose must follow the description, NOT the reference image.${noOutfitLeak}${bleed}${personConstraint}`;
       finalPrompt = `${refNote} Description: ${finalPrompt}`;
     }
     console.log("[OAI-PROMPT] final:", {
@@ -1122,7 +1125,7 @@ export async function POST(req: NextRequest) {
         status: 200,
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
+          "Cache-Control": "no-store, no-transform",
           "X-Accel-Buffering": "no",
         },
       });
@@ -1164,7 +1167,7 @@ export async function POST(req: NextRequest) {
         status: 200,
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
+          "Cache-Control": "no-store, no-transform",
           "X-Accel-Buffering": "no",
         },
       });
@@ -1207,7 +1210,7 @@ export async function POST(req: NextRequest) {
       status: 200,
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "no-store",
+        "Cache-Control": "no-store, no-transform",
         "X-Accel-Buffering": "no",
       },
     });

@@ -18,6 +18,12 @@ export type LoveLetter = {
   character_id: string;
   text: string;
   created_at: string;
+  /**
+   * 是否已经在聊天里给用户提示过。
+   * - 新建的短笺一律 announced=false，等聊天界面领取后置 true（写一次只提示一次）；
+   * - 存量短笺没有这个字段，读出来按 true 处理——升级后不会把旧信全弹一遍。
+   */
+  announced?: boolean;
 };
 
 const KEY = "love_letters";
@@ -52,6 +58,8 @@ function safeParse(raw: string | null): LoveLetter[] {
         character_id: x.character_id,
         text: x.text,
         created_at: typeof x.created_at === "string" ? x.created_at : "",
+        // 未写该字段 = 存量数据 = 视为已提示过（否则升级当天会把历史短笺全弹一遍）
+        announced: (x as LoveLetter).announced === false ? false : true,
       }));
   } catch {
     return [];
@@ -102,6 +110,7 @@ export function appendLoveLetter(characterId: string, rawText: string): LoveLett
     character_id: characterId,
     text,
     created_at: new Date().toISOString(),
+    announced: false,
   };
 
   // 同角色只保留最近 MAX_PER_CHARACTER 张，其他角色原样保留
@@ -124,6 +133,57 @@ export function parseWriteLetterMarkers(text: string): string[] {
     if (cleaned) out.push(cleaned);
   }
   return out;
+}
+
+/**
+ * 把「一条角色回复」里的短笺就地落库（聊天界面用，写一条提示一条）。
+ * - 与 applyChatLoveLetters 同源，但只吃单条文本，避免每轮全量扫描聊天记录；
+ * - 幂等：重复调用不会重复入库。
+ * @returns 本次真正新增的短笺
+ */
+export function ingestAssistantLetters(characterId: string, content: string): LoveLetter[] {
+  if (!characterId || !content || !content.includes("WRITE_LETTER")) return [];
+  const added: LoveLetter[] = [];
+  for (const text of parseWriteLetterMarkers(content)) {
+    const entry = appendLoveLetter(characterId, text);
+    if (entry) added.push(entry);
+  }
+  return added;
+}
+
+/**
+ * 「还没在聊天里提示过」的短笺 —— 只读，不改状态。
+ * 为什么不在这里就标记：聊天室可能因为直达流程重新挂载一次，
+ * 若在「读」的瞬间就标记已提示，重建后的实例就再也看不到它了。
+ * 标记要等提示真的展示过（或用户主动关掉）再做。
+ */
+export function peekUnannouncedLetters(characterId: string): LoveLetter[] {
+  if (!characterId || typeof window === "undefined") return [];
+  return loadLoveLetters()
+    .filter((l) => l.character_id === characterId && l.text.trim() && l.announced === false)
+    .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+}
+
+/** 把若干张短笺标记为「已经提示过」（幂等） */
+export function markLettersAnnounced(ids: string[]): void {
+  if (typeof window === "undefined" || ids.length === 0) return;
+  const idSet = new Set(ids.filter(Boolean));
+  if (idSet.size === 0) return;
+  const all = loadLoveLetters();
+  if (!all.some((l) => idSet.has(l.id) && l.announced !== true)) return;
+  persist(all.map((l) => (idSet.has(l.id) ? { ...l, announced: true } : l)));
+}
+
+/**
+ * 领取「还没在聊天里提示过」的短笺，并立刻打上已提示标记。
+ * 用于「人已经看到内容了」的场合（例如打开情侣空间）；
+ * 聊天里的提示请改用 peekUnannouncedLetters + markLettersAnnounced。
+ */
+export function claimUnannouncedLetters(characterId: string): LoveLetter[] {
+  const fresh = peekUnannouncedLetters(characterId);
+  if (fresh.length === 0) return [];
+  markLettersAnnounced(fresh.map((l) => l.id));
+  return fresh;
 }
 
 /**

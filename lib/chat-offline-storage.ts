@@ -182,10 +182,24 @@ export function loadChatOfflineProjectionEntries(
     characterId: string,
     options?: { afterTimestamp?: string; excludeSessionId?: string },
 ): ChatOfflineProjectionEntry[] {
+    // v1.7.170：被邀请进别人的线下场景后「没有记忆」的根因在这里。
+    // 旧实现只认 session.contactId === characterId（1:1）或群成员 participantIds，
+    // 而「在 A 的单聊线下里把 C 邀请进来」是 A 的会话 + session.offlineParticipants=[A,C]，
+    // C 既不是 contactId 也不是群成员 → 这段线下时光对 C 完全不存在，
+    // 回到 C 自己的线下聊天时当然还停在「等你吃饭」。
+    // 修法：非群会话里，只要 offlineParticipants 含该角色，就把这段场景投影给它；
+    // 并在文本里标注「你当时也在场」，避免它误以为自己单独和用户相处。
+    const invitedSceneSessions = new Set<string>();
     const sessions = loadChatSessions().filter((session) => {
         if (session.id === options?.excludeSessionId) return false;
         if (session.isGroup) return session.participantIds?.includes(characterId);
-        return session.contactId === characterId;
+        if (session.contactId === characterId) return true;
+        const offlineParts = Array.isArray(session.offlineParticipants) ? session.offlineParticipants : [];
+        if (offlineParts.includes(characterId)) {
+            invitedSceneSessions.add(session.id);
+            return true;
+        }
+        return false;
     });
 
     const entries: ChatOfflineProjectionEntry[] = [];
@@ -195,12 +209,13 @@ export function loadChatOfflineProjectionEntries(
             const summaryText = compactProjectionText(turn.summary, 500);
             if (!summaryText) continue;
             const ts = formatChatTimestamp(turn.createdAt);
+            const invited = invitedSceneSessions.has(session.id);
             entries.push({
-                id: `chat_offline_projection_${turn.id}`,
+                id: `chat_offline_projection_${turn.id}_${characterId}`,
                 sessionId: session.id,
                 ...(session.isGroup ? { groupSessionId: session.id } : {}),
                 timestamp: turn.createdAt,
-                content: `[事件 ${ts}] ${summaryText}`,
+                content: `[事件 ${ts}] ${invited ? "（你当时也在场）" : ""}${summaryText}`,
             });
         }
     }

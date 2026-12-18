@@ -390,6 +390,9 @@ export function ImageGenerationSettings() {
     const [settings, setSettings] = useState<ImageGenerationSettingsType>(DEFAULT_IMAGE_GENERATION_SETTINGS);
     const [characters, setCharacters] = useState<Character[]>([]);
     const [referencePreviews, setReferencePreviews] = useState<Record<string, string>>({});
+    // v1.7.168：预览是否已从 IndexedDB 读完——读完才能判断「参考图是不是真的丢了」，
+    // 否则刚进设置页那一下会把所有角色都误标成已丢失。
+    const [refPreviewsReady, setRefPreviewsReady] = useState(false);
     const [models, setModels] = useState<string[]>([]);
     const [naiModels, setNaiModels] = useState<string[]>(NAI_MODEL_OPTIONS.map(o => o.value));
     const [isFetchingModels, setIsFetchingModels] = useState(false);
@@ -438,6 +441,9 @@ export function ImageGenerationSettings() {
     useEffect(() => {
         let cancelled = false;
         const refs = settings.characterReferences || {};
+        // v1.7.168：参考图预览是从 IndexedDB 异步读的，加载完成前一律当作「未知」,
+        // 否则会把「还没读完」误报成「参考图已丢失」。
+        setRefPreviewsReady(false);
         Promise.all(Object.entries(refs).map(async ([characterId, ref]) => {
             const dataUrl = ref.assetId ? await getChatImageFromIndexedDB(ref.assetId) : null;
             return [characterId, dataUrl] as const;
@@ -448,6 +454,7 @@ export function ImageGenerationSettings() {
                 if (dataUrl) next[characterId] = dataUrl;
             }
             setReferencePreviews(next);
+            setRefPreviewsReady(true);
         });
         return () => { cancelled = true };
     }, [settings.characterReferences]);
@@ -1779,6 +1786,10 @@ export function ImageGenerationSettings() {
                                             ) :                                             worldChars.map(character => {
                                                 const preview = referencePreviews[character.id];
                                                 const reference = settings.characterReferences?.[character.id];
+                                                // v1.7.168：配置里存了 assetId、但本地图库里读不出来 = 参考图已经丢了
+                                                // （换域名 / 清了浏览器数据 / 换了设备都可能）。
+                                                // 以前会静默回落成头像并写「未上传参考图」，用户看到的就是「锁的是头像」。
+                                                const refLost = refPreviewsReady && Boolean(reference?.assetId) && !preview;
                                                 return (
                                                     <div key={character.id} className="menu-item flex-col items-stretch gap-2">
                                                         <div className="flex w-full items-center">
@@ -1795,7 +1806,9 @@ export function ImageGenerationSettings() {
                                                             </span>
                                                             <span className="min-w-0 flex flex-1 flex-col">
                                                                 <span className="menu-label truncate">{character.name}</span>
-                                                                <span className="menu-desc truncate">{preview ? "已上传参考图" : "未上传参考图"}</span>
+                                                                <span className="menu-desc truncate" style={refLost ? { color: "#c0392b" } : undefined}>
+                                                                    {refLost ? "参考图已丢失，请重新上传" : preview ? "已上传参考图" : "未上传参考图"}
+                                                                </span>
                                                             </span>
                                                             <span className="menu-right flex gap-2">
                                                                 <button
@@ -1827,7 +1840,7 @@ export function ImageGenerationSettings() {
                                                                 >
                                                                     <Upload size={18} />
                                                                 </button>
-                                                                {preview && (
+                                                                {(preview || refLost) && (
                                                                     <button
                                                                         type="button"
                                                                         className="ui-link-btn"
@@ -1855,7 +1868,8 @@ export function ImageGenerationSettings() {
                                                         )}
 
                                                         {/* ── 锁脸增强：参考图开关 + 脸部裁切 + 稳定特征锚点 ── */}
-                                                        {preview && (
+                                                        {/* v1.7.168：参考图丢失时也显示开关，用户能直接关掉、改走头像锁脸，不用先去删配置 */}
+                                                        {(preview || refLost) && (
                                                             <div className="flex flex-col gap-2 pl-[calc(2.75rem+0.5rem)]">
                                                                 <div className="flex items-center gap-2">
                                                                     <Toggle
