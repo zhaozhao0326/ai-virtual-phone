@@ -131,6 +131,8 @@ export type CheckPhonePhotoItem = {
   shotAtLabel: string;
   locationLabel: string;
   description: string;
+  /** 照片背面留言（角色第一人称）。存在时详情页卡片可点击翻转查看。 */
+  backNote?: string;
   tone: CheckPhonePhotoTone;
   previewIcon: string;
   /** 真实生成的「经典画面」图：IndexedDB 资源 id（与线下时间线共用同一套图床）。存在时相册优先显示真实图片而非 emoji 占位。 */

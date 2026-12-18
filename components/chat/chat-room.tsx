@@ -430,9 +430,24 @@ function buildDirectorSystem(castNames: string[], userName: string): string {
         "- 手部接触写得越复杂，画面越容易把手画错（多指、断指、手接不上手臂都是这么来的）：如果这段剧情里出现了「手指探入发间 / 捏住下颌 / 张开的五指 / 手指扣住腰 / 指尖描摹」这类多关节复杂手势，你写画面时一律改写成安全手势——改为「手掌轻轻贴着对方脸颊、拇指自然落在下颌一侧、其余手指放松微屈」，或「一只手揽着腰 / 扶着肩」，绝不要照抄原句的复杂手姿；也不要让手挡住对方大半张脸。",
         "- 写成一个连贯的电影画面，不是分点清单，也不要出现编号。",
         "- 描写尺度放宽、自然就好：可以写亲吻（轻吻、吻额头/脸颊、双唇相贴这类亲密但非暴露的动作）、拥抱、依偎、肌肤自然相贴、居家松弛的穿着（如男生赤裸上身或仅着睡裤的居家状态、肩颈与手臂自然裸露）；只要不是直白的性行为、暴露的性器官描绘或血腥暴力，都可以如实写进画面。用光影、距离与构图承载情绪，而非直白刻画私处。",
-        "- 只输出提示词正文，不要标题、引号或任何额外说明。控制在 180 字以内。",
+        "- 画面描述只输出正文，不要标题、引号或编号，控制在 180 字以内。",
+        `- 画面描述写完后，另起一行，用【背面留言】开头，以本条剧情里主角（${castNames[0] || "他"}）的第一人称口吻，写一句会写在这张照片背面的手写留言：贴合这一刻的心情与两人之间的感觉，像随手写下的只属于此刻的一句话，20~40 字，自然、有活人感，不要套话。只写这一句留言本身，不要标题、引号或解释。`,
         groupExtra,
     ].join("\n");
+}
+
+// v1.7.173：把导演同一次输出拆成「画面提示词」+「照片背面留言」。
+// 导演被要求用【背面留言】标记分隔；这里对全角/半角、英文、冒号等变体做容错。
+// 解析不到就整段当提示词、留言留空——与旧行为完全一致，绝不影响出图。
+function splitDirectorFrameAndNote(raw: string): { prompt: string; note: string } {
+    const text = (raw || "").trim();
+    const marker = /(?:【\s*背面留言\s*】|\[\s*背面留言\s*\]|背面留言\s*[:：]|【\s*背面\s*】|photo[\s_-]*back\s*[:：]?)/i;
+    const m = marker.exec(text);
+    if (!m || m.index === undefined) return { prompt: text, note: "" };
+    const prompt = text.slice(0, m.index).trim();
+    let note = text.slice(m.index + m[0].length).trim();
+    note = note.replace(/^\s*[:：]\s*/, "").replace(/^["「『']+|["」』']+$/g, "").replace(/\s+/g, " ").trim();
+    return { prompt: prompt || text, note };
 }
 
 // v1.7.141：构图多样性候选库。每次定格随机抽 1–2 个机位倾向交给导演发挥，
@@ -4690,6 +4705,8 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 );
             }
             let framePrompt: string;
+            // v1.7.173：导演在同一次输出里附了背面留言，先拆出来单独存，不进生图提示词。
+            let frameBackNote = "";
             if (summaryRes.error || !summaryRes.content?.trim()) {
                 // 导演总结没拿到内容（常见：绑定的模型是推理模型把额度吃光只留 reasoning_content、
                 // 或该接口非流式调用不吐正文）。不硬挂——改用剧情文本直接拼一帧提示词兜底，
@@ -4704,7 +4721,9 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 showChatToast(`AI 导演这帧没写出来（${reason}），已按剧情文本直接出图。`, 5200);
                 console.warn("[定格] 导演总结失败，走文本兜底：", summaryRes.error);
             } else {
-                framePrompt = summaryRes.content.trim();
+                const split = splitDirectorFrameAndNote(summaryRes.content);
+                framePrompt = split.prompt;
+                frameBackNote = split.note;
             }
 
             // 导演偶尔会顺手写「两人看向镜头」——这与抓拍语义相反，会把画面拉回合影摆拍。
@@ -4807,6 +4826,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                     albumTitle: USER_CLASSIC_FRAMES_ALBUM_TITLE,
                     title: framePrompt.slice(0, 24) || "线下定格",
                     description: framePrompt,
+                    ...(frameBackNote ? { backNote: frameBackNote } : {}),
                     shotAtLabel: now.toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" }),
                     locationLabel: "线下时光",
                     tone: "mist",

@@ -34,6 +34,8 @@ export type CheckPhoneUserPhoto = {
   albumTitle: string;
   title: string;
   description: string;
+  /** 角色口吻的「照片背面留言」：线下定格时导演在同一次调用里顺带写下，无则整张卡片不显示翻转。 */
+  backNote?: string;
   shotAtLabel: string;
   locationLabel: string;
   tone: CheckPhonePhotoTone;
@@ -44,6 +46,25 @@ const MAX_USER_PHOTOS_PER_CHARACTER = 60;
 
 function storageKey(characterId: string): string {
   return `${PREFIX}${characterId}`;
+}
+
+/** 相纸样式偏好：true=拍立得（下方白边手写留言），false=原照片。按角色隔离，默认 false。 */
+export function loadPhotoPaperStyle(characterId: string): boolean {
+  if (typeof window === "undefined" || !characterId) return false;
+  try {
+    return kvGet(`${PREFIX}paper_style_${characterId}`) === "polaroid";
+  } catch {
+    return false;
+  }
+}
+
+export function savePhotoPaperStyle(characterId: string, polaroid: boolean): void {
+  if (typeof window === "undefined" || !characterId) return;
+  try {
+    kvSet(`${PREFIX}paper_style_${characterId}`, polaroid ? "polaroid" : "classic");
+  } catch {
+    /* best-effort */
+  }
 }
 
 export function loadCheckPhoneUserPhotos(characterId: string): CheckPhoneUserPhoto[] {

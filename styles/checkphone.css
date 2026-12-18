@@ -5443,6 +5443,203 @@
   padding-top: 8px;
 }
 
+/* v1.7.173：相纸样式切换按钮（拍立得 / 原照片） */
+.cp-paper-style-btn.is-polaroid {
+  color: #8a6d3b;
+  background: #f6efdc;
+  border-color: #d9c79b;
+}
+
+/* v1.7.173：拍立得相纸——照片在上、手写留言在下方宽白边 */
+.cp-polaroid {
+  position: relative;
+  width: min(100%, 340px);
+  margin: 8px auto 4px;
+  padding: 14px 14px 0;
+  background: #fffefd;
+  border-radius: 3px;
+  box-shadow: 0 10px 30px rgba(60, 48, 32, 0.22), 0 2px 6px rgba(60, 48, 32, 0.12);
+  transform: rotate(-1.4deg);
+  transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.cp-polaroid:hover {
+  transform: rotate(0deg) translateY(-2px);
+}
+
+.cp-polaroid-photo {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: #e9e6df;
+  border-radius: 1px;
+}
+
+.cp-polaroid-photo .cp-photo-real-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cp-polaroid-caption {
+  min-height: 88px;
+  padding: 16px 6px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+  background: linear-gradient(180deg, #fffefd 0%, #faf7f0 100%);
+}
+
+.cp-polaroid-handwriting {
+  margin: 0;
+  font-family: "Segoe Script", "Bradley Hand", "STXingkai", "Xingkai SC", "Kaiti SC", "STKaiti", KaiTi, "楷体", cursive;
+  font-size: calc(16px*var(--app-text-scale,1));
+  line-height: 1.7;
+  color: #3b4a63;
+  transform: rotate(-0.6deg);
+  text-shadow: 0 0 0.4px rgba(59, 74, 99, 0.35);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cp-polaroid-handwriting.is-empty {
+  color: #b8b3a8;
+  font-size: calc(12px*var(--app-text-scale,1));
+}
+
+.cp-polaroid-sign {
+  align-self: flex-end;
+  font-family: "STXingkai", "Xingkai SC", "Kaiti SC", KaiTi, "楷体", cursive;
+  font-size: calc(13px*var(--app-text-scale,1));
+  color: #6a5a44;
+  transform: rotate(-1deg);
+}
+
+/* v1.7.173：线下定格照片的「正面照片 / 背面留言」翻转卡片 */
+.cp-photo-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.cp-photo-action-btn {
+  appearance: none;
+  border: 1px solid #d8d8d8;
+  background: #fff;
+  color: #222;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: calc(11px*var(--app-text-scale,1));
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.cp-photo-action-btn:hover {
+  background: #f5f2ea;
+  border-color: #b9a98a;
+}
+
+.cp-photo-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 可翻转卡片：filter 会新建层叠上下文破坏 preserve-3d，故此处取消做旧灰度，保留原色 */
+.cp-photo-detail-frame.cp-photo-flip {
+  filter: none;
+  perspective: 1400px;
+  cursor: pointer;
+  min-height: 320px;
+  border-radius: 16px;
+}
+
+.cp-photo-flip-inner {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  transform-style: preserve-3d;
+  transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.cp-photo-detail-frame.cp-photo-flip.is-flipped .cp-photo-flip-inner {
+  transform: rotateY(180deg);
+}
+
+.cp-photo-flip-front,
+.cp-photo-flip-back {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.cp-photo-flip-front {
+  transform: rotateY(0deg);
+}
+
+.cp-photo-flip-front .cp-photo-real-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cp-photo-flip-back {
+  transform: rotateY(180deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 28px;
+  background:
+    radial-gradient(circle at 20% 15%, rgba(255, 245, 220, 0.7), transparent 55%),
+    linear-gradient(160deg, #efe6d2 0%, #e6d9bd 100%);
+  box-shadow: inset 0 0 40px rgba(120, 96, 56, 0.12);
+}
+
+.cp-photo-back-paper {
+  width: 100%;
+  max-width: 340px;
+  text-align: left;
+}
+
+.cp-photo-back-kicker {
+  font-size: calc(10px*var(--app-text-scale,1));
+  letter-spacing: 0.2em;
+  color: #8a7a5e;
+  margin-bottom: 18px;
+  border-bottom: 1px solid rgba(120, 96, 56, 0.25);
+  padding-bottom: 10px;
+}
+
+.cp-photo-back-note {
+  margin: 0;
+  font-family: "Nanum Myeongjo", "Songti SC", "SimSun", serif;
+  font-size: calc(17px*var(--app-text-scale,1));
+  line-height: 2.1;
+  color: #4a3d28;
+  white-space: pre-wrap;
+}
+
+.cp-photo-back-sign {
+  margin-top: 20px;
+  text-align: right;
+  font-family: "Nanum Myeongjo", "Songti SC", "SimSun", serif;
+  font-size: calc(13px*var(--app-text-scale,1));
+  color: #6d5a3c;
+}
+
+.cp-photo-back-hint {
+  font-size: calc(10px*var(--app-text-scale,1));
+  letter-spacing: 0.15em;
+  color: #9a8b6e;
+}
+
 .cp-photo-thumb--silver {
   background: #f4f5f7;
 }

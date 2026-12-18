@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useCheckPhoneRefresh } from "@/lib/checkphone-refresh-tracker";
-import { ChevronLeft, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, Images, RefreshCw, Trash2 } from "lucide-react";
 import { CheckPhoneBilingualText } from "@/components/checkphone/checkphone-bilingual-text";
 import { CheckPhoneDebugErrorCard } from "@/components/checkphone/checkphone-debug-error-card";
 import { ConfirmDialog } from "@/components/ui";
@@ -20,6 +20,8 @@ import {
   USER_CLASSIC_FRAMES_ALBUM_ID,
   USER_TEXT_PHOTO_ALBUM_ID,
   loadCheckPhoneUserPhotos,
+  loadPhotoPaperStyle,
+  savePhotoPaperStyle,
   resolveUserAlbumTitle,
   type CheckPhoneUserPhoto,
 } from "@/lib/checkphone-user-photos";
@@ -63,6 +65,10 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
   const [snapshot, setSnapshot] = useState<CheckPhoneSnapshot<CheckPhonePhotosPayload> | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
+  const [photoFlipped, setPhotoFlipped] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  // 相纸样式：true=拍立得（下方白边手写留言），false=原照片（翻背面看留言）。按角色记住，默认原照片。
+  const [polaroidStyle, setPolaroidStyle] = useState(false);
   const [homeSection, setHomeSection] = useState<"featured" | "albums" | "recent">("featured");
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useCheckPhoneRefresh(character.id, "photos", setSnapshot);
@@ -87,6 +93,7 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
       if (cancelled) return;
       setSnapshot(cached);
       setUserPhotos(ups);
+      setPolaroidStyle(loadPhotoPaperStyle(character.id));
       setLoaded(true);
     })();
     return () => {
@@ -160,6 +167,7 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
       shotAtLabel: p.shotAtLabel,
       locationLabel: p.locationLabel,
       description: p.description,
+      ...(p.backNote ? { backNote: p.backNote } : {}),
       tone: p.tone,
       previewIcon: "🖼",
       imageAssetId: p.assetId,
@@ -218,6 +226,34 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
   );
   const highlightedPhotos = useMemo(() => photos.slice(0, 4), [photos]);
 
+  // 切换照片时把卡片翻回正面
+  useEffect(() => {
+    setPhotoFlipped(false);
+  }, [selectedPhotoId]);
+
+  const togglePaperStyle = () => {
+    setPhotoFlipped(false);
+    setPolaroidStyle((prev) => {
+      const next = !prev;
+      savePhotoPaperStyle(character.id, next);
+      return next;
+    });
+  };
+
+  const handleDownloadPhoto = async () => {
+    if (!selectedPhoto?.imageAssetId || downloading) return;
+    setDownloading(true);
+    try {
+      const dataUrl = await getChatImageFromIndexedDB(selectedPhoto.imageAssetId);
+      if (!dataUrl) return;
+      const { downloadUrl } = await import("@/lib/download-utils");
+      const stamp = (selectedPhoto.shotAtLabel || "photo").replace(/[^\w\u4e00-\u9fa5-]/g, "");
+      await downloadUrl(dataUrl, `照片_${stamp || "线下定格"}.png`);
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const backAction = selectedPhoto
     ? () => setSelectedPhotoId(null)
     : selectedAlbum
@@ -250,6 +286,15 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
 
           <div className="cp-unified-header-right">
             <div className="cp-unified-actions">
+              <button
+                type="button"
+                className={`cp-unified-btn cp-paper-style-btn ${polaroidStyle ? "is-polaroid" : ""}`}
+                onClick={togglePaperStyle}
+                title={polaroidStyle ? "当前：拍立得相纸（点此切回原照片）" : "当前：原照片（点此切换拍立得相纸）"}
+                aria-label="Toggle polaroid paper style"
+              >
+                <Images size={16} strokeWidth={2.2} />
+              </button>
               <button type="button" className="cp-unified-btn" onClick={handleRefresh} disabled={loading} aria-label="Refresh">
                 <RefreshCw size={16} strokeWidth={2.5} className={loading ? "cp-spin" : ""} />
               </button>
@@ -440,11 +485,49 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
         {(payload || userPhotos.length > 0) && selectedPhoto && (
           <div className="cp-photos-scroll">
             <article className="cp-photo-detail">
-              <div className={`cp-photo-detail-frame ${getToneClass(selectedPhoto.tone)} ${selectedPhoto.imageAssetId ? "is-real" : ""}`}>
-                {selectedPhoto.imageAssetId
-                  ? <RealPhoto assetId={selectedPhoto.imageAssetId} large />
-                  : <PhotoPreviewIcon icon={selectedPhoto.previewIcon} large />}
-              </div>
+              {polaroidStyle ? (
+                /* 拍立得：照片在下、手写留言在下方宽白边，整张带轻微倾斜与阴影 */
+                <div className="cp-polaroid">
+                  <div className="cp-polaroid-photo">
+                    {selectedPhoto.imageAssetId
+                      ? <RealPhoto assetId={selectedPhoto.imageAssetId} large />
+                      : <PhotoPreviewIcon icon={selectedPhoto.previewIcon} large />}
+                  </div>
+                  <div className="cp-polaroid-caption">
+                    {selectedPhoto.backNote
+                      ? <p className="cp-polaroid-handwriting">{selectedPhoto.backNote}</p>
+                      : <p className="cp-polaroid-handwriting is-empty">{selectedPhoto.shotAtLabel}</p>}
+                    {selectedPhoto.backNote && <div className="cp-polaroid-sign">—— {character.name}</div>}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`cp-photo-detail-frame ${getToneClass(selectedPhoto.tone)} ${selectedPhoto.imageAssetId ? "is-real" : ""} ${selectedPhoto.backNote ? "cp-photo-flip" : ""} ${photoFlipped ? "is-flipped" : ""}`}
+                  onClick={selectedPhoto.backNote ? () => setPhotoFlipped((v) => !v) : undefined}
+                  role={selectedPhoto.backNote ? "button" : undefined}
+                  tabIndex={selectedPhoto.backNote ? 0 : undefined}
+                  onKeyDown={selectedPhoto.backNote ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPhotoFlipped((v) => !v); } } : undefined}
+                  aria-label={selectedPhoto.backNote ? (photoFlipped ? "查看照片正面" : "翻到背面看留言") : undefined}
+                >
+                  <div className="cp-photo-flip-inner">
+                    <div className="cp-photo-flip-front">
+                      {selectedPhoto.imageAssetId
+                        ? <RealPhoto assetId={selectedPhoto.imageAssetId} large />
+                        : <PhotoPreviewIcon icon={selectedPhoto.previewIcon} large />}
+                    </div>
+                    {selectedPhoto.backNote && (
+                      <div className="cp-photo-flip-back">
+                        <div className="cp-photo-back-paper">
+                          <div className="cp-photo-back-kicker">照片背面 · {character.name}</div>
+                          <p className="cp-photo-back-note">{selectedPhoto.backNote}</p>
+                          <div className="cp-photo-back-sign">—— {character.name}</div>
+                        </div>
+                        <div className="cp-photo-back-hint">轻点翻回正面</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="cp-photo-detail-meta">
                 <div className="cp-photo-detail-kicker">{selectedPhoto.shotAtLabel}</div>
                 <h3><CheckPhoneBilingualText text={selectedPhoto.title} tone="photos" /></h3>
@@ -453,6 +536,18 @@ export function CheckPhonePhotosPage({ character, onBack }: CheckPhonePhotosPage
                   <span>{selectedAlbum?.title ?? "照片"}</span>
                 </div>
                 <p><CheckPhoneBilingualText text={selectedPhoto.description} tone="photos" /></p>
+                <div className="cp-photo-detail-actions">
+                  {selectedPhoto.backNote && !polaroidStyle && (
+                    <button type="button" className="cp-photo-action-btn" onClick={() => setPhotoFlipped((v) => !v)}>
+                      {photoFlipped ? "看照片" : "看背面留言"}
+                    </button>
+                  )}
+                  {selectedPhoto.imageAssetId && (
+                    <button type="button" className="cp-photo-action-btn" onClick={handleDownloadPhoto} disabled={downloading}>
+                      {downloading ? "保存中…" : "下载照片"}
+                    </button>
+                  )}
+                </div>
               </div>
             </article>
           </div>
