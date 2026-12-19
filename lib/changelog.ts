@@ -6,7 +6,7 @@
 // 头部追加一条记录。设置页「系统更新」与小卷「查询系统更新」工具共用这份数据，
 // 这样你无论从哪都能确认「我的小手机是不是更新了、更新了什么」。
 
-export const APP_VERSION = "1.7.175";
+export const APP_VERSION = "1.7.176";
 
 export interface ChangelogEntry {
   version: string;       // 例如 "1.0.0"
@@ -16,6 +16,15 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.7.176",
+    title: "划词生图对标修正",
+    date: "2026-12-19",
+    highlights: [
+      "修复手机上点「用这段生图」没反应：浮标按钮不再拦截点击。",
+      "导演若把剧情原文当提示词复述，自动改用你圈选的那几句重新定格，画面不再串到上一段。",
+    ],
+  },
   {
     version: "1.7.175",
     date: "2026-12-19",

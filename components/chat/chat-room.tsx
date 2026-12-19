@@ -450,6 +450,38 @@ function splitDirectorFrameAndNote(raw: string): { prompt: string; note: string 
     return { prompt: prompt || text, note };
 }
 
+// v1.7.176：导演偶尔不按分镜格式输出，而是把输入剧情原文原样复述一遍当"提示词"。
+// 照单全收会让画面画成上一段剧情（截图里"金色……青筋浮起"就是原文）。体检判据：
+// 真画面描述必然带机位/光影等摄影词、且按 system 要求控制在 180 字内；剧情原文是长篇叙事。
+function looksLikeStoryDump(prompt: string): boolean {
+    const t = (prompt || "").trim();
+    if (!t) return true;
+    const cameraWords = /(机位|镜头|景别|光影|光线|光源|前景|后景|背景|构图|景深|胶片|过肩|俯拍|仰拍|特写|中景|远景|侧光|逆光|轮廓光|焦点|画面)/;
+    return t.length > 200 && !cameraWords.test(t);
+}
+
+// 从圈选片段里挑带动作的句子当画面种子，避免整段照抄、也避免只取开头丢掉关键动作。
+function pickExcerptSeed(text: string, limit = 120): string {
+    const clean = (text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return "";
+    const sentences = clean.match(/[^。！？]+[。！？]?/g) || [clean];
+    const actionRe = /(卡住|扳|攥|按住|抵|贴|揽|抚|握|拽|压|倾身|俯身|靠近|抬头|垂眸|吻|抱|扶|搭|跪|撑|捏|扣)/;
+    const chosen = sentences.filter((s) => actionRe.test(s));
+    const pool = chosen.length ? chosen : sentences.slice(-2);
+    const out: string[] = [];
+    let total = 0;
+    for (const s of pool) {
+        if (total + s.length > limit) {
+            const rest = s.slice(0, Math.max(0, limit - total));
+            if (rest) out.push(rest);
+            break;
+        }
+        out.push(s);
+        total += s.length;
+    }
+    return out.join("").slice(0, limit);
+}
+
 // v1.7.141：构图多样性候选库。每次定格随机抽 1–2 个机位倾向交给导演发挥，
 // 打破「永远 three-quarter 沙发前坐」的习惯性单一构图。
 // 注意：这些只注入给导演看的 userContent（引导思考），不进最终生图 prompt，因此不存在被机翻改坏术语的问题；
@@ -4718,7 +4750,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 // 导演总结没拿到内容（常见：绑定的模型是推理模型把额度吃光只留 reasoning_content、
                 // 或该接口非流式调用不吐正文）。不硬挂——改用剧情文本直接拼一帧提示词兜底，
                 // 保证按钮永远出得了图；真实报错打到控制台，方便定位是哪条 API 配置的问题。
-                const aExcerpt = stripTags(targetTurn.assistantContent || "").slice(0, 100);
+                const aExcerpt = pickExcerptSeed(cleanExcerpt) || stripTags(targetTurn.assistantContent || "").slice(0, 100);
                 const uExcerpt = stripTags(targetTurn.userContent || "").slice(0, 60);
                 const sceneSeed = aExcerpt || uExcerpt || "当下这一刻的相处";
                 framePrompt = `电影感定格一帧：侧前方过肩机位，${charName} 与 ${userName} 正处在「${sceneSeed}」这一刻——两人的身体朝向彼此，姿态自然贴合，谁也没有看镜头；环境光从侧上方落下，明暗过渡柔和，背景有真实的生活物件与浅景深虚化，胶片质感。`;
@@ -4729,8 +4761,18 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 console.warn("[定格] 导演总结失败，走文本兜底：", summaryRes.error);
             } else {
                 const split = splitDirectorFrameAndNote(summaryRes.content);
-                framePrompt = split.prompt;
-                frameBackNote = split.note;
+                if (looksLikeStoryDump(split.prompt)) {
+                    // v1.7.176：导演把剧情原文当提示词复述了一遍（截图里"金色……青筋浮起"就是原文），
+                    // 照单全收会画成上一段。改用圈选片段直接拼画面，不再调模型、零额外 token。
+                    console.warn("[定格] 导演复述剧情原文，改用圈选片段兜底：", split.prompt.slice(0, 120));
+                    const seed = pickExcerptSeed(cleanExcerpt) || stripTags(targetTurn.assistantContent || "").slice(0, 100) || "当下这一刻的相处";
+                    framePrompt = `电影感定格一帧：侧前方过肩机位，${charName} 与 ${userName} 正处在「${seed}」这一刻——身体动作与情绪严格按这一刻来，两人朝向彼此，谁也没有看镜头；环境光从侧上方落下，明暗过渡柔和，背景有真实的生活物件与浅景深虚化，胶片质感。`;
+                    frameBackNote = "";
+                    showChatToast("导演这帧写偏了，已按你圈选的那几句重新定格。", 3200);
+                } else {
+                    framePrompt = split.prompt;
+                    frameBackNote = split.note;
+                }
             }
 
             // 导演偶尔会顺手写「两人看向镜头」——这与抓拍语义相反，会把画面拉回合影摆拍。
@@ -8310,7 +8352,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                         left: Math.max(70, Math.min(excerptGen.x, (typeof window !== "undefined" ? window.innerWidth : 375) - 70)),
                         top: Math.max(52, excerptGen.y - 6),
                     }}
-                    onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onPointerDown={(e) => { e.stopPropagation(); }}
                     onClick={() => {
                         const picked = excerptGen;
                         if (excerptClearTimerRef.current) clearTimeout(excerptClearTimerRef.current);
