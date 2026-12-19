@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-phone-pwa-v98";
+const CACHE_VERSION = "ai-phone-pwa-v99";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

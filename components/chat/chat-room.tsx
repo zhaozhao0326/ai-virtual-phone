@@ -1678,6 +1678,10 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
     const [includeSelfInFrame, setIncludeSelfInFrame] = useState<boolean>(() => session.offlineFrameIncludeSelf ?? true);
     // v1.7.144：线下定格景别选择（默认自由构图=导演自主；可选远景/中景/特写作为强制硬约束）
     const [frameShotMode, setFrameShotMode] = useState<FrameShotMode>("free");
+    // v1.7.175：线下正文圈选片段 → 浮出「用这段生图」。text/turnId 在选中时就锁进 state，
+    // 点按钮会塌掉原生选区，所以清空要延迟一点（由 clearTimerRef 守着），否则按钮还没 onClick 就被卸载。
+    const [excerptGen, setExcerptGen] = useState<{ turnId: string; text: string; x: number; y: number } | null>(null);
+    const excerptClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const applyFrameIncludeSelf = useCallback((value: boolean) => {
         setIncludeSelfInFrame(value);
         updateOfflineFrameIncludeSelf(session.id, value);
@@ -4587,7 +4591,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
     // 流程：① 让 AI 当导演，把最近剧情总结成电影感生图提示词（中立、不描五官，脸走锁脸参考图）
     //       ② 复用 handleTextPhotoGenerate 的锁脸生图管线出图
     //       ③ 存进 IndexedDB，作为一条带图记录收进这段线下时光（永不丢）
-    const handleCaptureOfflineFrame = useCallback(async (targetTurnId?: string, shotMode: FrameShotMode = "free") => {
+    const handleCaptureOfflineFrame = useCallback(async (targetTurnId?: string, shotMode: FrameShotMode = "free", excerptText?: string) => {
         if (isCapturingFrame || isOfflineGenerating) return;
         if (offlineTurns.length === 0) {
             showChatToast("先有一段线下剧情，再定格这一帧～");
@@ -4600,6 +4604,8 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
         // ① 组装剧情片段作为导演上下文：**只取被点的那一条**（不做多轮汇总，省 token 也避免跑偏）。
         //    - 传了 targetTurnId（每条下面 / 长按菜单）：就取那一条；
         //    - 没传（底部工具栏按钮）：取"最后一条有角色回复的记录"，同样只有一条。
+        // v1.7.175：传了 excerptText（用户在线下正文里圈选的那几句）就只画这段——
+        //           你的上一句仍保留作为"因"，角色那句换成圈选片段，不掺整段回复。
         const stripTags = (s: string): string =>
             s.replace(/\[状态栏\][\s\S]*?\[\/状态栏\]/g, "")
              .replace(/\[相册\][\s\S]*?\[\/相册\]/g, "")
@@ -4618,9 +4624,10 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
             return;
         }
         const speakerLabel = session.isGroup ? "群聊内容" : charName;
+        const cleanExcerpt = excerptText ? stripTags(excerptText).slice(0, 900) : "";
         const transcript = [
             `你（${userName}）：${stripTags(targetTurn.userContent || "").slice(0, 700)}`,
-            `${speakerLabel}：${stripTags(targetTurn.assistantContent || "").slice(0, 900)}`,
+            `${speakerLabel}${cleanExcerpt ? "（圈选片段）" : ""}：${cleanExcerpt || stripTags(targetTurn.assistantContent || "").slice(0, 900)}`,
         ].join("\n");
         if (!transcript.trim()) {
             showChatToast("这段剧情还没有可定格的内容。");
@@ -5641,9 +5648,51 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
         offlineLoadMoreRestoreRef.current = null;
     }, [visibleOfflineTurns.length]);
 
+    // v1.7.175：线下正文圈选检测。只认「选区落在 .chat-offline-text 内、且长度够」的情况，
+    // 浮出「用这段生图」。选区一塌（点别处/点按钮）就延迟清掉浮标，延迟是为了让按钮 onClick 先执行。
+    useEffect(() => {
+        const handleSelectionChange = () => {
+            if (!offlineMode || !isChatRoomElementVisible(wrapperRef.current)) {
+                setExcerptGen(null);
+                return;
+            }
+            const selection = window.getSelection();
+            if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+                if (excerptClearTimerRef.current) clearTimeout(excerptClearTimerRef.current);
+                excerptClearTimerRef.current = setTimeout(() => setExcerptGen(null), 260);
+                return;
+            }
+            const text = selection.toString().trim();
+            if (text.length < 4) return;
+            const anchorNode = selection.anchorNode;
+            const focusNode = selection.focusNode;
+            const toEl = (n: Node | null): Element | null => (n?.nodeType === Node.ELEMENT_NODE ? (n as Element) : (n?.parentElement ?? null));
+            const anchorEl = toEl(anchorNode);
+            const focusEl = toEl(focusNode);
+            // 两端都必须落在线下正文里，且属于同一个 chat-room，避免跨气泡/跨会话误抓
+            if (!anchorEl || !focusEl || !wrapperRef.current?.contains(anchorEl) || !wrapperRef.current?.contains(focusEl)) return;
+            const host = anchorEl.closest(".chat-offline-text");
+            const hostFocus = focusEl.closest(".chat-offline-text");
+            if (!host || host !== hostFocus) return;
+            const entry = host.closest('[data-offline-turn-id]');
+            const turnId = entry?.getAttribute("data-offline-turn-id");
+            if (!turnId) return;
+            const rect = selection.getRangeAt(0).getBoundingClientRect();
+            if (excerptClearTimerRef.current) clearTimeout(excerptClearTimerRef.current);
+            setExcerptGen({ turnId, text, x: rect.left + rect.width / 2, y: rect.top });
+        };
+        document.addEventListener("selectionchange", handleSelectionChange);
+        return () => {
+            document.removeEventListener("selectionchange", handleSelectionChange);
+            if (excerptClearTimerRef.current) clearTimeout(excerptClearTimerRef.current);
+        };
+    }, [offlineMode]);
+
     const handleOfflinePointerDown = (e: React.PointerEvent, target: OfflineActionTarget) => {
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        e.preventDefault();
+        // v1.7.175：assistant 正文要走原生划词，不能 preventDefault（会挡住 touch 端选区）；
+        // 但仍保留 500ms 长按弹菜单——划词时手指会移动，pointermove 超过阈值会取消长按。
+        if (target.role !== "assistant") e.preventDefault();
         const anchor = { x: e.clientX, y: e.clientY };
         startPosRef.current = anchor;
         longPressTriggeredRef.current = false;
@@ -7358,7 +7407,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                                         />
                                     </div>
                                 </div>
-                                <div className="chat-offline-entry" data-role="assistant">
+                                <div className="chat-offline-entry" data-role="assistant" data-offline-turn-id={turn.id}>
                                     {/* 头像占位：默认 display:none（见 chat.css），供自定义 CSS 显示 */}
                                     <div className="chat-offline-avatar" aria-hidden="true">
                                         {character?.avatar ? <img src={character.avatar} alt="" /> : <ChatFallbackAvatar />}
@@ -8249,6 +8298,31 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* v1.7.175：线下正文圈选后浮出的「用这段生图」按钮。position:fixed 用视口坐标，
+                点它会塌掉原生选区 → selectionchange 会走延迟清空，保证 onClick 先跑。 */}
+            {excerptGen && wrapperRef.current && createPortal(
+                <button
+                    type="button"
+                    className="chat-excerpt-gen-btn"
+                    style={{
+                        left: Math.max(70, Math.min(excerptGen.x, (typeof window !== "undefined" ? window.innerWidth : 375) - 70)),
+                        top: Math.max(52, excerptGen.y - 6),
+                    }}
+                    onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onClick={() => {
+                        const picked = excerptGen;
+                        if (excerptClearTimerRef.current) clearTimeout(excerptClearTimerRef.current);
+                        setExcerptGen(null);
+                        window.getSelection()?.removeAllRanges();
+                        void handleCaptureOfflineFrame(picked.turnId, frameShotMode, picked.text);
+                    }}
+                >
+                    <Clapperboard size={14} strokeWidth={2.2} />
+                    用这段生图
+                </button>,
+                wrapperRef.current,
             )}
 
             {/* Rich Media Input Modals */}

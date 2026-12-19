@@ -1217,6 +1217,37 @@
   color: var(--c-text-title);
 }
 
+/* v1.7.175：线下回复正文可选中圈词——只放开 assistant 正文，不碰其他气泡长按菜单 */
+.chat-offline-entry[data-role="assistant"] .chat-offline-text {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* 圈词后浮出的「用这段生图」小按钮 */
+.chat-excerpt-gen-btn {
+  position: fixed;
+  z-index: 90;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(176, 141, 87, 0.5);
+  background: #fffdf7;
+  color: #7a5f34;
+  font-size: calc(12px * var(--app-text-scale, 1));
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(60, 48, 32, 0.22);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chat-excerpt-gen-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .chat-offline-entry[data-role="user"] .chat-offline-text {
   color: var(--c-text);
 }
