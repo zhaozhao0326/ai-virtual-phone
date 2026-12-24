@@ -3,6 +3,12 @@ import { loadImageGenerationSettings } from "./settings-storage";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
 import { storeMediaBlob } from "./media-cache-storage";
 import { throwIfAborted } from "./abort-utils";
+import {
+  ANIMATED_GIF_FRAME_COUNT,
+  ANIMATED_GIF_FRAME_DURATION_MS,
+  GIF_EDIT_PLACEHOLDER_PNG,
+  sniffImageMimeFromBase64,
+} from "./image-animated";
 import JSZip from "jszip";
 
 export type ImageGenerationResult = {
@@ -291,7 +297,7 @@ async function fetchImageUrlAsBase64(url: string, signal?: AbortSignal): Promise
   const blob = await res.blob();
   const dataUrl = await blobToDataUrl(blob);
   const cleaned = cleanBase64(dataUrl);
-  return { b64: cleaned.b64, mimeType: cleaned.mimeType || blob.type || "image/png" };
+  return { b64: cleaned.b64, mimeType: cleaned.mimeType || sniffImageMimeFromBase64(cleaned.b64) || blob.type || "image/png" };
 }
 
 async function parseImageGenerationResponse(res: Response, signal?: AbortSignal): Promise<ImageGenerationApiResponse> {
@@ -307,7 +313,7 @@ async function parseImageGenerationResponse(res: Response, signal?: AbortSignal)
     throwIfAborted(signal);
     const dataUrl = await blobToDataUrl(blob);
     const cleaned = cleanBase64(dataUrl);
-    return { b64: cleaned.b64, mimeType: cleaned.mimeType || contentType };
+    return { b64: cleaned.b64, mimeType: cleaned.mimeType || sniffImageMimeFromBase64(cleaned.b64) || contentType };
   }
 
   const json = await res.json();
@@ -324,7 +330,7 @@ async function parseImageGenerationResponse(res: Response, signal?: AbortSignal)
 
   return {
     b64: extracted.b64,
-    mimeType: extracted.mimeType || "image/png",
+    mimeType: extracted.mimeType || sniffImageMimeFromBase64(extracted.b64) || "image/png",
     revisedPrompt: extracted.revisedPrompt,
   };
 }
@@ -713,6 +719,8 @@ async function generateImageDirect(params: {
   /** v1.7.110：锁脸裁决（五官以参考图为准）。直连不经过我们的服务端路由，
    *  必须在这里自己拼进 prompt，否则「文字与参考图冲突时以参考图为准」同样丢失。 */
   participantAppearance?: string;
+  /** 「发送动图」：固定走 /images/edits + 原生 GIF 参数 */
+  animatedGif?: boolean;
   signal?: AbortSignal;
   /** 走通用代理:请求发往代理地址,真实上游放进 x-upstream-base-url 头 */
   proxyBaseUrl?: string;
@@ -725,12 +733,14 @@ async function generateImageDirect(params: {
     : (params.referenceImageDataUrl ? [params.referenceImageDataUrl] : [])
   ).filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"));
   const hasReference = refList.length > 0;
-  const url = buildImageUrl(proxyBaseUrl || settings.baseUrl, hasReference ? "edits" : "generations");
+  const animatedGif = params.animatedGif === true;
+  const useEditsEndpoint = hasReference || animatedGif;
+  const url = buildImageUrl(proxyBaseUrl || settings.baseUrl, useEditsEndpoint ? "edits" : "generations");
   const headers: Record<string, string> = { Authorization: `Bearer ${settings.apiKey}` };
   if (proxyBaseUrl) headers["x-upstream-base-url"] = normalizeBaseUrl(settings.baseUrl);
   let body: BodyInit;
 
-  if (hasReference) {
+  if (useEditsEndpoint) {
     const form = new FormData();
     form.set("model", settings.model);
     // 锁脸（面部一致性）必须保留：参考图的核心作用是锁定「面部特征与身份」。
@@ -753,11 +763,17 @@ async function generateImageDirect(params: {
     form.set("prompt", refInstruction + prompt);
     if (settings.size && settings.size !== "auto") form.set("size", settings.size);
     if (settings.quality && settings.quality !== "auto") form.set("quality", settings.quality);
+    if (animatedGif) {
+      form.set("output_format", "gif");
+      form.set("frame_count", String(ANIMATED_GIF_FRAME_COUNT));
+      form.set("frame_duration_ms", String(ANIMATED_GIF_FRAME_DURATION_MS));
+    }
     // gpt-image 系：身份保真钉死（与 /api/image-generation 路由同一策略，mini 不支持故跳过）
     if (/gpt-image/i.test((settings.model || "").trim()) && !/mini/i.test((settings.model || "").trim())) {
       form.set("input_fidelity", "high");
     }
-    for (const ref of refList) {
+    const uploadRefs = refList.length ? refList : (animatedGif ? [GIF_EDIT_PLACEHOLDER_PNG] : []);
+    for (const ref of uploadRefs) {
       const converted = dataUrlToBlob(ref);
       if (!converted) continue;
       form.append("image", converted.blob, `reference.${imageExtension(converted.mimeType)}`);
@@ -858,6 +874,8 @@ async function generateImageViaServer(params: {
   referenceImages?: string[];
   sceneBackground?: string;
   sceneLighting?: string;
+  /** 「发送动图」：仅线上自拍/线下照片传 true */
+  animatedGif?: boolean;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
   const { settings, prompt, referenceImageDataUrl, signal } = params;
@@ -893,6 +911,7 @@ async function generateImageViaServer(params: {
         prompt,
         size: settings.size,
         quality: settings.quality,
+        animatedGif: params.animatedGif === true,
         openaiStylePreset: settings.openaiStylePreset,
         referenceImageDataUrl: referenceImageDataUrl || undefined,
         // NovelAI 字段（provider=novelai 时服务端使用）
@@ -1126,6 +1145,8 @@ export async function generateImageFromConfiguredApi(params: {
   sceneLighting?: string;
   /** 生图进行中的阶段回调（用于 UI 显示「正在生成 / 并发锁等待中」等，区分卡住还是正常等待） */
   onStage?: (text: string) => void;
+  /** 「发送动图」：仅线上自拍/线下照片传 true，其余场景不传即静图 */
+  animatedGif?: boolean;
 }): Promise<ImageGenerationResult | null> {
   const settings = params.settings ?? loadImageGenerationSettings();
 
@@ -1319,6 +1340,7 @@ export async function generateImageFromConfiguredApi(params: {
     //（「五官长相必须来自参考图，文字与之冲突时以参考图为准」）从来没送达服务端，
     // 模型只能按 participants 里的角色卡外观描述画脸 → 锁脸永远失败。
     participantAppearance: params.participantAppearance,
+    animatedGif: params.animatedGif === true,
     referenceImageDataUrl: compressedReferenceImageDataUrl,
     referenceImages: mergedReferenceImages,
     participants: params.participants,

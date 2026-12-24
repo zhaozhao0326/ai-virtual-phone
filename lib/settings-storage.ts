@@ -711,6 +711,7 @@ export const DEFAULT_IMAGE_GENERATION_SETTINGS: ImageGenerationSettings = {
         allowMascotUpload: false,
     },
     pureImageMode: false,
+    sendAnimatedGif: false,
 };
 
 function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSettings> | null | undefined): ImageGenerationSettings {
@@ -745,6 +746,7 @@ function normalizeImageGenerationSettings(settings: Partial<ImageGenerationSetti
             allowMascotUpload: hosting.allowMascotUpload === true,
             imgbbApiKey: typeof hosting.imgbbApiKey === "string" ? hosting.imgbbApiKey : "",
         },
+        sendAnimatedGif: settings?.sendAnimatedGif === true,
     };
 }
 

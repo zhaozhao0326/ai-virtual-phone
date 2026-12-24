@@ -4394,7 +4394,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
     // v1.7.135 起第 4 参 opts.cinematic 让「线上生图」（聊天生图弹窗）也能套电影感规格；
     // v1.7.148：线上不再复用线下定格的 buildOfflineFrameSpec（那套含「不看镜头」约束，只属于线下抓拍），
     // 改为套 ONLINE_CINEMATIC_SPEC——只取质量/光线/解剖/遮挡/8k 胶片感，去掉不看镜头，线上群照/自拍本该看镜头。
-    const handleTextPhotoGenerate = useCallback(async (prompt: string, selectedIds: string[], hairOverride?: Record<string, string>, opts?: { cinematic?: boolean }): Promise<string | null> => {
+    const handleTextPhotoGenerate = useCallback(async (prompt: string, selectedIds: string[], hairOverride?: Record<string, string>, opts?: { cinematic?: boolean; animated?: boolean }): Promise<string | null> => {
         if (!prompt.trim()) return null;
         // 勾了「电影感构图」时，套线上专用电影感规格（质感一致，但允许看镜头）。
         const cinematicPrompt = opts?.cinematic
@@ -4571,6 +4571,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
             sceneBackground: settings.sceneBackground?.trim() || undefined,
             sceneLighting: settings.sceneLighting?.trim() || undefined,
             useReferenceImage: refImages.length > 0,
+            animatedGif: opts?.animated === true,
             settings,
         };
         try {
@@ -4812,7 +4813,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
             let autoRestrained = false;
             let neutralFallback = false;
             try {
-                dataUrl = await handleTextPhotoGenerate(shootPrompt, castIds, storyHairOverride);
+                dataUrl = await handleTextPhotoGenerate(shootPrompt, castIds, storyHairOverride, { animated: loadImageGenerationSettings().sendAnimatedGif });
             } catch (photoError) {
                 if (!isModerationBlocked(photoError)) throw photoError;
                 // 第一次被拦：镜头拉远（中远景/背影/剪影/环境空镜）再试。
@@ -4821,7 +4822,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 // 审核对这一层几乎无从下手；画面构图信息丢失，但至少出得了图、不空手而归。
                 const restrainedPrompt = `${framePrompt}；改为中远景，镜头从侧后方拍摄两人的背影或剪影，人物朝向彼此而不面对镜头，以环境、光影与留白承载情绪${OFFLINE_FRAME_SPEC_COMMON}`;
                 try {
-                    dataUrl = await handleTextPhotoGenerate(restrainedPrompt, castIds, storyHairOverride);
+                    dataUrl = await handleTextPhotoGenerate(restrainedPrompt, castIds, storyHairOverride, { animated: loadImageGenerationSettings().sendAnimatedGif });
                     if (dataUrl) {
                         autoRestrained = true;
                         framePrompt = `${framePrompt}（已自动改为远景构图）`;
@@ -4829,7 +4830,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 } catch (restrainedError) {
                     if (!isModerationBlocked(restrainedError)) throw restrainedError;
                     const neutralPrompt = `电影感定格一帧：侧前方过肩机位，${charName} 与 ${userName} 安静地待在同一空间里，各自专注于手边的小事，谁也没有看镜头；环境光从侧上方落下，背景有真实的生活物件与浅景深虚化${OFFLINE_FRAME_SPEC_COMMON}`;
-                    dataUrl = await handleTextPhotoGenerate(neutralPrompt, castIds, storyHairOverride);
+                    dataUrl = await handleTextPhotoGenerate(neutralPrompt, castIds, storyHairOverride, { animated: loadImageGenerationSettings().sendAnimatedGif });
                     if (dataUrl) {
                         neutralFallback = true;
                         framePrompt = `${framePrompt}（剧情画面被安全审核拦下，已改为氛围构图）`;
@@ -4914,7 +4915,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
         try {
             const shotModeSpec = frameShotMode !== "free" ? FRAME_SHOT_MODE_SPEC[frameShotMode] : "";
             const shotPrompt = `${draft}。${shotModeSpec ? shotModeSpec + "。" : ""}${framePreview.shootSpec}`;
-            const url = await handleTextPhotoGenerate(shotPrompt, framePreview.castIds, framePreview.hairOverride);
+            const url = await handleTextPhotoGenerate(shotPrompt, framePreview.castIds, framePreview.hairOverride, { animated: loadImageGenerationSettings().sendAnimatedGif });
             if (!url) throw new Error("生图返回为空，请重试。");
             const blob = dataUrlToBlob(url);
             const assetId = blob ? await saveChatImageToIndexedDB(blob) : null;
@@ -8382,7 +8383,11 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                 <TextPhotoModal
                     participants={textPhotoParticipants}
                     defaultSelected={textPhotoDefaultSelected}
-                    onGenerate={(p, ids, opts) => handleTextPhotoGenerate(p, ids, undefined, opts)}
+                    onGenerate={(p, ids, opts) => handleTextPhotoGenerate(p, ids, undefined, {
+                        ...opts,
+                        // 线上自拍（单人出镜）才发 GIF；合照/多人/纯场景保持静图
+                        animated: loadImageGenerationSettings().sendAnimatedGif && ids.length === 1,
+                    })}
                     onSend={handleTextPhotoSend}
                     onSave={handleTextPhotoSave}
                     onClose={() => setRichModal(null)}
@@ -8660,7 +8665,7 @@ export function ChatRoom({ session, onBack, active = true }: ChatRoomProps) {
                             <a
                                 className="ui-btn"
                                 href={framePreview.dataUrl}
-                                download={generatedImageFilename(framePreview.prompt)}
+                                download={generatedImageFilename(framePreview.prompt, /^data:image\/gif[;,]/i.test(framePreview.dataUrl) ? "image/gif" : "image/png")}
                             >
                                 下载这张图
                             </a>

@@ -1345,7 +1345,7 @@ function ImageBubble({
                 <MediaPreviewOverlay
                     imageUrl={resolvedUrl || undefined}
                     description={!resolvedUrl ? label : undefined}
-                    saveFilename={resolvedUrl ? ensureExtension(label, "image") : undefined}
+                    saveFilename={resolvedUrl ? ensureExtension(label, "image", resolvedUrl) : undefined}
                     onRegenerate={canRegenerate ? () => { setShowPreview(false); openPromptEditor(); } : undefined}
                     regenerating={regenerating}
                     onClose={() => setShowPreview(false)}
@@ -1900,10 +1900,14 @@ function MediaSaveButton({ url, filename }: { url: string; filename: string }) {
 
 const DEFAULT_EXT: Record<string, string> = { audio: ".mp3", image: ".png", video: ".mp4", file: ".bin" };
 
-function ensureExtension(name: string, fileType: string): string {
-    if (!name) return `file${DEFAULT_EXT[fileType] || ""}`;
-    if (/\.\w{2,5}$/.test(name)) return name;
-    return `${name}${DEFAULT_EXT[fileType] || ""}`;
+function ensureExtension(name: string, fileType: string, resourceUrl?: string): string {
+    const isGif = /^data:image\/gif[;,]/i.test(resourceUrl || "")
+        || /\.gif(?:$|[?#])/i.test(resourceUrl || "")
+        || /\.gif$/i.test(name);
+    const ext = isGif ? ".gif" : (DEFAULT_EXT[fileType] || "");
+    if (!name) return `file${ext}`;
+    if (/\.\w{2,5}$/.test(name)) return isGif && !/\.gif$/i.test(name) ? name.replace(/\.\w{2,5}$/, ".gif") : name;
+    return `${name}${ext}`;
 }
 
 function MediaFileBubble({

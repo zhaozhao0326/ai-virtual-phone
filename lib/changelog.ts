@@ -6,7 +6,7 @@
 // 头部追加一条记录。设置页「系统更新」与小卷「查询系统更新」工具共用这份数据，
 // 这样你无论从哪都能确认「我的小手机是不是更新了、更新了什么」。
 
-export const APP_VERSION = "1.7.176";
+export const APP_VERSION = "1.7.177";
 
 export interface ChangelogEntry {
   version: string;       // 例如 "1.0.0"
@@ -16,6 +16,16 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "1.7.177",
+    title: "发送动图总开关",
+    date: "2026-12-24",
+    highlights: [
+      "「设置 → 生图」新增「发送动图」总开关，默认关闭；开启后线上自拍、线下照片输出 GIF 动图（14 帧 / 每帧 150ms / 循环）。",
+      "动图固定走 /images/edits 一次请求返回完整 GIF，按文件字节识别 image/gif，消息与相册原样播放/保存，不多烧 token。",
+      "头像、背景、表情包、合照、朋友圈等其余出图场景一律保持静图。",
+    ],
+  },
   {
     version: "1.7.176",
     title: "划词生图对标修正",

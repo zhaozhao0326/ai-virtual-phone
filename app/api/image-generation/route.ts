@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ProxyAgent, type Dispatcher } from "undici";
 import JSZip from "jszip";
+import {
+  ANIMATED_GIF_FRAME_COUNT,
+  ANIMATED_GIF_FRAME_DURATION_MS,
+  GIF_EDIT_PLACEHOLDER_PNG,
+  sniffImageMimeFromBase64,
+} from "@/lib/image-animated";
 
 export const maxDuration = 120;
 
@@ -11,6 +17,8 @@ export type ImageGenerationRequest = {
   prompt?: string;
   size?: string;
   quality?: string;
+  /** 「发送动图」：仅线上自拍/线下照片传 true，强制走 /images/edits 并请求原生 GIF */
+  animatedGif?: boolean;
   /** OpenAI 风格预设：none / tension / cinematic / portrait / neo_noir，仅 provider=openai 生效 */
   openaiStylePreset?: string;
   referenceImageDataUrl?: string;
@@ -162,7 +170,8 @@ async function fetchImageUrl(url: string): Promise<{ b64: string; mimeType: stri
   }
   const mimeType = res.headers.get("content-type") || "image/png";
   const buffer = Buffer.from(await res.arrayBuffer());
-  return { b64: buffer.toString("base64"), mimeType };
+  const b64 = buffer.toString("base64");
+  return { b64, mimeType: sniffImageMimeFromBase64(b64) || mimeType };
 }
 
 // ── NovelAI 服务端生图 ──────────────────────────────────────────
@@ -879,6 +888,7 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
     const baseUrl = input.baseUrl?.trim();
     const model = input.model?.trim();
     const rawPrompt = input.prompt?.trim();
+    const animatedGif = input.animatedGif === true;
 
     if (!rawPrompt) return { status: 400, body: { error: "缺少提示词" } };
 
@@ -962,7 +972,8 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
       // v1.7.110：锁脸裁决是否真的送达（此前 OAI 链路一直丢，等于没有）
       appearanceLen: input.participantAppearance?.length ?? 0,
       hasCJK,
-      endpoint: hasReference ? "edits" : "generations",
+      endpoint: (hasReference || animatedGif) ? "edits" : "generations",
+      animatedGif,
       model,
       promptPreview: finalPrompt.slice(0, 400),
       len: finalPrompt.length,
@@ -972,19 +983,29 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
     if (!baseUrl) return { status: 400, body: { error: "缺少 Base URL" } };
     if (!model) return { status: 400, body: { error: "缺少模型名" } };
 
-    const url = buildImageUrl(baseUrl, hasReference ? "edits" : "generations");
+    // 动图请求固定走 /images/edits 一侧（不留「自动」、绝不走聊天接口，避免退回静图或换计费口径）。
+    const useEditsEndpoint = hasReference || animatedGif;
+    const url = buildImageUrl(baseUrl, useEditsEndpoint ? "edits" : "generations");
     const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
     let body: BodyInit;
 
-    if (hasReference) {
+    if (useEditsEndpoint) {
       const refImages = (input.referenceImages?.length ? input.referenceImages : [input.referenceImageDataUrl || ""])
         .filter(Boolean);
-      if (!refImages.length) return { status: 400, body: { error: "参考图格式无效" } };
+      // 无锁脸参考图时补 1×1 透明 PNG 占位，保证 edits 接口至少有一张 image，
+      // 不让动图请求掉回 generations。
+      const uploadRefs = refImages.length ? refImages : (animatedGif ? [GIF_EDIT_PLACEHOLDER_PNG] : []);
+      if (!uploadRefs.length) return { status: 400, body: { error: "参考图格式无效" } };
       const form = new FormData();
       form.set("model", model);
       form.set("prompt", finalPrompt);
       if (input.size && input.size !== "auto") form.set("size", input.size);
       if (input.quality && input.quality !== "auto") form.set("quality", input.quality);
+      if (animatedGif) {
+        form.set("output_format", "gif");
+        form.set("frame_count", String(ANIMATED_GIF_FRAME_COUNT));
+        form.set("frame_duration_ms", String(ANIMATED_GIF_FRAME_DURATION_MS));
+      }
       // v1.5.14 关键修复：gpt-image-1 / gpt-image-1.5 支持 input_fidelity 参数。
       // high = 尽力保留输入图的人脸/主体特征（官方文档：适合"换背景/微调衣着"场景），
       // 正好对应"你+C 在新场景但锁脸"的需求。不设则默认 low → 模型把参考图当风格参考、
@@ -999,7 +1020,7 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
       if (/gpt-image/i.test((model || "").trim()) && !/mini/i.test((model || "").trim())) {
         form.set("input_fidelity", "high");
       }
-      for (const ref of refImages) {
+      for (const ref of uploadRefs) {
         const converted = dataUrlToBlob(ref);
         if (!converted) continue;
         form.append("image", converted.blob, `reference.${converted.mimeType.split("/")[1] || "png"}`);
@@ -1044,7 +1065,8 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
 
     if (contentType.startsWith("image/")) {
       const buffer = Buffer.from(await res.arrayBuffer());
-      return { status: 200, body: { b64: buffer.toString("base64"), mimeType: contentType } };
+      const b64 = buffer.toString("base64");
+      return { status: 200, body: { b64, mimeType: sniffImageMimeFromBase64(b64) || contentType } };
     }
 
     const json = await res.json();
@@ -1062,7 +1084,7 @@ export async function runImageGeneration(input: ImageGenerationRequest): Promise
       status: 200,
       body: {
         b64: extracted.b64,
-        mimeType: extracted.mimeType || "image/png",
+        mimeType: extracted.mimeType || sniffImageMimeFromBase64(extracted.b64) || (animatedGif ? "image/gif" : "image/png"),
         revisedPrompt: extracted.revisedPrompt,
       },
     };

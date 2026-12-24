@@ -392,7 +392,11 @@ export async function generateAndApplyChatGeneratedImage(
             useReferenceImage: peopleIntent.characterIds.length > 0 && message.mediaData?.useReferenceImage === true,
             provider: settings.provider,
         });
+        // 「发送动图」只作用于线上自拍（画面恰好 1 人）：单人自拍照才出 GIF，
+        // 合照/多人/纯场景一律静图，不碰其余场景。
+        const selfieInFrame = peopleIntent.characterIds.length + (peopleIntent.includeUser ? 1 : 0) === 1;
         const generated = await generateImageWithReferenceFallback({
+            animatedGif: settings.sendAnimatedGif === true && selfieInFrame,
             description: finalDescription,
             characterId,
             participantAppearance,

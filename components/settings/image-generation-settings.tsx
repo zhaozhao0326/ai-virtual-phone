@@ -1612,6 +1612,26 @@ export function ImageGenerationSettings() {
             </div>
             )}
 
+            {/* ════════════ 发送动图 ═════════════ */}
+            <div className="flex flex-col gap-2">
+                <p className="settings-menu-section-title">发送动图</p>
+                <div className="menu-group">
+                    <div className="menu-item !px-0 !py-0">
+                        <span className="settings-tools-menu-copy">
+                            <span className="menu-label appearance-menu-item-label">线上自拍与线下照片发 GIF</span>
+                            <span className="menu-desc settings-tools-menu-desc">开启后，线上自拍、线下定格照片输出 GIF 动图；头像、背景、表情包、合照等其余场景仍是静图。一次请求返回完整动图，不多烧 token。</span>
+                        </span>
+                        <span className="menu-right settings-tools-menu-toggle">
+                            <Toggle
+                                checked={!!settings.sendAnimatedGif}
+                                onChange={(sendAnimatedGif) => updateSettings({ sendAnimatedGif })}
+                                className="settings-toggle-control"
+                            />
+                        </span>
+                    </div>
+                </div>
+            </div>
+
             {/* ════════════ 纯净生图模式 ═════════════ */}
             <div className="flex flex-col gap-2">
                 <p className="settings-menu-section-title">纯净生图模式</p>
